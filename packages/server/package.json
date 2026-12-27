@@ -15,7 +15,8 @@
     "start": "node dist/main.js",
     "dev": "node --conditions=@tickforge/source dev/run.ts",
     "demo": "node --conditions=@tickforge/source dev/demo.ts",
-    "bench": "node --conditions=@tickforge/source bench/run.ts"
+    "bench": "node --conditions=@tickforge/source bench/run.ts",
+    "bench:stream": "node --conditions=@tickforge/source bench/stream.ts"
   },
   "dependencies": {
     "@tickforge/engine": "0.1.0",
