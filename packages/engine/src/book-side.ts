@@ -64,13 +64,20 @@ export class BookSide {
     }
   }
 
+  /** Aggregated levels, best price first. The side must not change meanwhile. */
+  *levels(): Generator<DepthLevel, void> {
+    for (const { price, quantity, orderCount } of this.#bestFirst()) {
+      yield { price, quantity, orderCount };
+    }
+  }
+
   depth(maxLevels: number): DepthLevel[] {
     const result: DepthLevel[] = [];
-    for (const { price, quantity, orderCount } of this.#bestFirst()) {
+    for (const level of this.levels()) {
       if (result.length >= maxLevels) {
         break;
       }
-      result.push({ price, quantity, orderCount });
+      result.push(level);
     }
     return result;
   }

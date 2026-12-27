@@ -5,6 +5,7 @@ import type {
   CancelCommand,
   Command,
   Depth,
+  DepthLevel,
   EngineEvent,
   EngineSnapshot,
   OrderCommand,
@@ -55,6 +56,14 @@ export class MatchingEngine {
 
   bestAsk(): number | null {
     return this.#asks.best?.price ?? null;
+  }
+
+  /**
+   * Visits the aggregated levels of one side lazily, best price first. Do not
+   * submit commands while iterating.
+   */
+  levels(side: Side): Iterable<DepthLevel> {
+    return (side === 'buy' ? this.#bids : this.#asks).levels();
   }
 
   /** Aggregated quantities for up to `maxLevels` prices per side. */

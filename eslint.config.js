@@ -2,10 +2,14 @@ import js from '@eslint/js';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
-const message = 'The engine must stay pure: no I/O, clock or randomness.';
+const message = 'This package must stay pure: no I/O, clock or randomness.';
+
+const forbiddenImports = (regex, message) => ({
+  'no-restricted-imports': ['error', { patterns: [{ regex, message }] }],
+});
 
 export default defineConfig(
-  globalIgnores(['**/dist/', '**/coverage/']),
+  globalIgnores(['**/dist/', '**/coverage/', '.data/', '.tmp/']),
   js.configs.recommended,
   {
     files: ['**/*.ts'],
@@ -18,7 +22,7 @@ export default defineConfig(
     },
   },
   {
-    files: ['packages/engine/src/**/*.ts'],
+    files: ['packages/engine/src/**/*.ts', 'packages/exchange/src/**/*.ts'],
     rules: {
       'no-restricted-globals': [
         'error',
@@ -37,10 +41,17 @@ export default defineConfig(
         ].map((name) => ({ name, message })),
       ],
       'no-restricted-properties': ['error', { object: 'Math', property: 'random', message }],
-      'no-restricted-imports': [
-        'error',
-        { patterns: [{ regex: '^(?!\\./)', message: 'The engine has no runtime dependencies.' }] },
-      ],
     },
+  },
+  {
+    files: ['packages/engine/src/**/*.ts'],
+    rules: forbiddenImports('^(?!\\./)', 'The engine has no runtime dependencies.'),
+  },
+  {
+    files: ['packages/exchange/src/**/*.ts'],
+    rules: forbiddenImports(
+      '^(?!\\./|@tickforge/engine$)',
+      'The exchange core depends only on the engine.',
+    ),
   },
 );

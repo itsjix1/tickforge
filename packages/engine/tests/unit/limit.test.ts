@@ -141,4 +141,10 @@ describe('depth', () => {
     });
     expect(engine.depth(0)).toEqual({ bids: [], asks: [] });
   });
+
+  it('visits the levels of one side lazily', () => {
+    expect([...engine.levels('buy')]).toEqual(engine.depth().bids);
+    const [best] = engine.levels('sell');
+    expect(best).toEqual({ price: 101, quantity: 4, orderCount: 1 });
+  });
 });

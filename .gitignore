@@ -1,5 +1,9 @@
 node_modules/
 dist/
 coverage/
+.data/
+.tmp/
+.env
+.env.*
 *.tsbuildinfo
 *.log
