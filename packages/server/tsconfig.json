@@ -5,5 +5,5 @@
     "customConditions": ["@tickforge/source"],
     "types": ["node"]
   },
-  "include": ["src", "tests", "dev", "vitest.config.ts"]
+  "include": ["src", "tests", "dev", "bench", "vitest.config.ts"]
 }

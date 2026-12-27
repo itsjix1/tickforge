@@ -13,7 +13,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "start": "node dist/main.js",
-    "dev": "node --conditions=@tickforge/source dev/run.ts"
+    "dev": "node --conditions=@tickforge/source dev/run.ts",
+    "bench": "node --conditions=@tickforge/source bench/run.ts"
   },
   "dependencies": {
     "@tickforge/engine": "0.1.0",
@@ -23,6 +24,7 @@
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",
-    "embedded-postgres": "18.7.0-beta.19"
+    "embedded-postgres": "18.7.0-beta.19",
+    "undici": "^8.14.1"
   }
 }
