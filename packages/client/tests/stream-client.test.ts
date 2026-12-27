@@ -215,6 +215,20 @@ describe('connection', () => {
     expect(reconnectTime()).toBe(100);
   });
 
+  it('is replaced if it does not begin with the first message of the protocol', () => {
+    const client = start({ channels: [{ channel: 'account' }], token: 'secret' });
+    const [first] = FakeSocket.all;
+    const heartbeat: ServerMessage = { type: 'heartbeat', sequences: {} };
+    first?.receive(heartbeat, heartbeat, heartbeat);
+    // Without the login, a subscription to private data could never succeed.
+    expect(first?.sent).toEqual([]);
+    expect(client.status).toBe('disconnected');
+
+    vi.advanceTimersByTime(1_000);
+    FakeSocket.last.receive(HELLO);
+    expect(FakeSocket.last.sent.map((message) => message.type)).toEqual(['auth', 'subscribe']);
+  });
+
   it('is given up when it goes silent', () => {
     const statuses: StreamStatus[] = [];
     start({ handlers: { onStatus: (status) => statuses.push(status) } });

@@ -260,6 +260,11 @@ export class StreamClient {
   }
 
   #receive(message: ServerMessage): void {
+    if (this.#connectedAt === null && message.type !== 'hello') {
+      // The beginning is missing, so nothing was requested on this connection.
+      this.#disconnected(null);
+      return;
+    }
     switch (message.type) {
       case 'hello':
         if (message.version !== PROTOCOL_VERSION) {
