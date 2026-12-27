@@ -70,6 +70,16 @@ function peak(times: readonly number[], periodMs: number): number {
   }, 0);
 }
 
+/** The exchange refuses every order that is not covered by the balance. */
+async function expectNoRefusals(databaseUrl: string, log: readonly string[]): Promise<void> {
+  const { results } = await replayLog(databaseUrl);
+  const refused = results.filter(
+    ({ outcome }) => outcome.type === 'orderPlaced' && outcome.placement.status === 'rejected',
+  );
+  expect(refused).toEqual([]);
+  expect(log.filter((line) => /refused|error/i.test(line))).toEqual([]);
+}
+
 it('trades only while somebody watches, within all balances', async () => {
   const databaseUrl = await createDatabase();
   const { url } = await startTestServer(databaseUrl, SERVER);
@@ -104,16 +114,28 @@ it('trades only while somebody watches, within all balances', async () => {
   expect(await bots.stop()).toBe(true);
 
   const { results, state } = await replayLog(databaseUrl);
-  const outcomes = results.map(({ outcome }) => outcome);
-  expect(outcomes.filter((outcome) => outcome.type === 'accountCreated')).toHaveLength(BOT_COUNT);
+  const created = results.filter(({ outcome }) => outcome.type === 'accountCreated');
+  expect(created).toHaveLength(BOT_COUNT);
   expect(state.exchange.lastTradeId).toBeGreaterThan(10);
-  // The exchange would refuse an order that is not covered. None was.
-  expect(
-    outcomes.filter(
-      (outcome) => outcome.type === 'orderPlaced' && outcome.placement.status === 'rejected',
-    ),
-  ).toEqual([]);
-  expect(log.filter((line) => /refused|error/i.test(line))).toEqual([]);
+  await expectNoRefusals(databaseUrl, log);
+});
+
+it('asks for no more than the accounts can pay for', async () => {
+  const databaseUrl = await createDatabase();
+  // Rich in the asset but short of cash, so that most buy orders are too large.
+  const { url } = await startTestServer(databaseUrl, { ...SERVER, DEMO_CASH: '500000' });
+  const { bots, log } = startBots(url, tokenFile());
+  await watch(url);
+  await waitUntil('the bots have bought', async () => {
+    const { results } = await replayLog(databaseUrl);
+    return (
+      results.filter(({ entry: { command } }) => {
+        return command.type === 'placeOrder' && command.side === 'buy';
+      }).length >= 12
+    );
+  });
+  expect(await bots.stop()).toBe(true);
+  await expectNoRefusals(databaseUrl, log);
 });
 
 it('never exceeds the global rate cap, not even when cancelling', async () => {

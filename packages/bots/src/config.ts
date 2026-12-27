@@ -1,3 +1,10 @@
+import { fileURLToPath } from 'node:url';
+
+/** Gitignored. The same file for the sources and the compiled package. */
+const DEFAULT_TOKEN_FILE = fileURLToPath(
+  new URL('../../../.data/bots/tokens.json', import.meta.url),
+);
+
 export interface BotConfig {
   /** URL of the HTTP API. */
   readonly baseUrl: string;
@@ -42,7 +49,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): B
   }
   return {
     baseUrl: new URL(url).origin,
-    tokenFile: env.BOT_TOKEN_FILE ?? '.data/bots/tokens.json',
+    tokenFile: env.BOT_TOKEN_FILE ?? DEFAULT_TOKEN_FILE,
     marketMakers: integer('BOT_MARKET_MAKERS', 2, 0, 20),
     randomTraders: integer('BOT_RANDOM_TRADERS', 4, 0, 50),
     trendFollowers: integer('BOT_TREND_FOLLOWERS', 1, 0, 20),
