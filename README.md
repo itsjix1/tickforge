@@ -3,14 +3,18 @@
 A simulated exchange for one cash/asset pair. Fake money only.
 
 Tickforge consists of a deterministic matching engine, an exchange core that adds
-accounts and settlement, and an HTTP server that makes both durable with
-PostgreSQL. There is no WebSocket feed or user interface yet.
+accounts and settlement, and a server that makes both durable with PostgreSQL and
+publishes live market data over WebSocket. Trading bots bring the market to life.
+There is no graphical user interface yet.
 
 | Package                                  | Purpose                                                       |
 | ---------------------------------------- | ------------------------------------------------------------- |
 | [`@tickforge/engine`](packages/engine)     | Limit order book with price-time priority. Pure, no dependencies. |
 | [`@tickforge/exchange`](packages/exchange) | Accounts, reservations and settlement. Pure, uses the engine. |
-| [`@tickforge/server`](packages/server)     | HTTP API, command sequencing, command log and recovery.       |
+| [`@tickforge/protocol`](packages/protocol) | Types and [documentation](packages/protocol/README.md) of the messages. |
+| [`@tickforge/server`](packages/server)     | HTTP API, WebSocket stream, command log and recovery.         |
+| [`@tickforge/client`](packages/client)     | Typed client for browsers and Node.js.                        |
+| [`@tickforge/bots`](packages/bots)         | Trading bots that use only the public API.                    |
 
 ## Getting started
 
@@ -21,10 +25,22 @@ directory.
 
 ```sh
 npm install
-npm run dev            # local PostgreSQL and the API on http://127.0.0.1:3000
+npm run demo           # local PostgreSQL, the server and the bots
+npm run watch:market   # in a second terminal: live order book and trades
+```
+
+The bots trade only while somebody is watching. Ctrl+C stops everything: the bots
+cancel their orders first, then the server and the database stop. The market is
+kept in `.data/demo` and continues with the next start. In `cmd.exe`, npm may then
+ask `Terminate batch job (Y/N)?`; both answers are fine.
+
+```sh
+npm run dev            # local PostgreSQL and the server, without bots
+npm run bots           # the bots alone, against a running server
 npm run check          # lint, type-check and all tests
 npm run bench          # matching engine benchmark
 npm run bench:server   # end-to-end HTTP benchmark, about 90 seconds
+npm run bench:stream   # delay of the stream, about one minute
 ```
 
 To run against any other PostgreSQL, for example a hosted one:
@@ -52,6 +68,15 @@ pooler in transaction mode does not support the session lock described below.
 | `LOCK_TIMEOUT_MS`     |     `10000` | Time to wait for another instance to stop                |
 | `DEMO_CASH`           |   `1000000` | Opening cash of a demo account                           |
 | `DEMO_ASSET`          |     `10000` | Opening asset balance of a demo account                  |
+| `STREAM_BOOK_INTERVAL_MS` |   `100` | Shortest time between two updates of book and candles    |
+| `STREAM_HEARTBEAT_MS` |     `15000` | Time between heartbeats                                  |
+| `STREAM_MAX_CONNECTIONS` |   `1000` | WebSocket connections at the same time                   |
+| `STREAM_MAX_SUBSCRIPTIONS` |    `7` | Subscriptions per connection                             |
+| `STREAM_MAX_BUFFER_BYTES` | `1048576` | Unsent data after which a slow client is disconnected  |
+| `STREAM_ALLOWED_ORIGINS` |     empty | Origins of web pages that may connect, separated by commas |
+
+`npm run demo` gives new accounts 100,000,000 in cash, so that both sides of the
+market are worth about the same, and logs only warnings.
 
 ## API
 
@@ -67,6 +92,8 @@ Bodies and responses are JSON. Endpoints marked with a key need the header
 | `GET /v1/orders`            | 🔑  | Own open orders, oldest first (`limit` to 1000, `after` an ID) |
 | `GET /v1/book`              |     | Aggregated depth (`levels` to 100)                            |
 | `GET /v1/trades`            |     | Recent trades, newest first (`limit` to 1000)                 |
+| `GET /v1/candles`           |     | OHLCV candles, oldest first (`interval` of `1m`, `5m` or `15m`, `limit` to 1000, `before` a time) |
+| `GET /v1/stream`            |     | WebSocket stream, see below                                   |
 | `GET /health`               |     | 200 when commands are accepted, otherwise 503                 |
 
 ```sh
@@ -106,6 +133,85 @@ Every error has the form `{"error":{"code":"...","message":"..."}}`.
 |    500 | `INTERNAL_ERROR`                                                                      |
 |    503 | `QUEUE_FULL`, `UNAVAILABLE` (not executed), `OUTCOME_UNKNOWN` (retry to find out)     |
 
+## Live market data
+
+`/v1/stream` is a WebSocket endpoint with public channels for the order book,
+trades, candles and the number of viewers, and a private channel for an account's
+orders, fills and balances. The [protocol documentation](packages/protocol/README.md)
+describes every message.
+
+- **Only facts.** A message is sent after its commands were committed and applied.
+- **No silent gaps.** Each channel starts with a snapshot, and every update names
+  the sequence number it continues from. Heartbeats repeat the current numbers.
+- **Book and candles are conflated** at a configurable interval. **Trades never
+  are:** each one is delivered with its own ID, price and quantity.
+- **Slow clients** have a bounded buffer. When it is full they are disconnected with
+  code 4002. Neither the sequencer nor other clients wait for them.
+- **Private data** needs the API token in the first message. Tokens in the URL are
+  refused, because URLs end up in logs.
+- **Web pages** can connect only from allowed origins. Other programs send no
+  origin and are accepted.
+
+Candles are part of the state that is rebuilt from the command log. They use the
+time recorded with each command, so a restart gives identical candles. A trade
+recorded with an earlier time than the last one, because the server's clock was
+set back, counts towards the current candle. Periods without trades have none.
+
+### Client
+
+```ts
+import { HttpClient, StreamClient } from '@tickforge/client';
+
+const stream = new StreamClient({
+  baseUrl: 'http://127.0.0.1:3000',
+  channels: [{ channel: 'book' }, { channel: 'trades' }],
+  handlers: {
+    onBook: (book) => console.log(book.bids[0], book.asks[0]),
+    onTrades: ({ trades, missed }) => console.log(trades, missed),
+  },
+});
+stream.start();
+
+const http = new HttpClient({ baseUrl: 'http://127.0.0.1:3000', token });
+await http.placeOrder({ clientOrderId: 'a-1', type: 'limit', side: 'buy', price: 100, quantity: 1 });
+```
+
+The stream client keeps a sorted local book. After a gap it asks for a new
+snapshot, and after a lost or silent connection it reconnects with exponential
+backoff and jitter. Trades and fills are reported once, also across connections.
+If more trades were missed than a snapshot holds, it says how many.
+
+## Bots
+
+The bots run in their own process with ordinary accounts and no privileges. They
+trade around a simulated fair price: a seeded random walk that returns to its mean.
+No real market data is involved.
+
+- **Market makers** quote four levels on both sides. With too much of the asset
+  they lower their prices and make smaller bids, down to none, and vice versa.
+- **Random traders** buy and sell small amounts, some at once and some patiently.
+- **Trend followers** compare a fast and a slow moving average of the trades.
+
+Each bot sends one command at a time and tracks what it can pay for. One rate cap
+covers all commands of all bots, including cancels. When nobody has watched the
+market for a while, the bots cancel their orders and send nothing, so the log does
+not grow. The server's `viewers` channel provides the count; the bots mark their
+own connection as not viewing. Tokens are kept in a gitignored file, so the bots
+keep their accounts. After a crash they cancel leftover orders at the next start.
+
+| Variable                      |                 Default | Meaning                                |
+| ----------------------------- | ----------------------: | -------------------------------------- |
+| `TICKFORGE_URL`               | `http://127.0.0.1:3000` | Server, also for `watch:market`        |
+| `BOT_MARKET_MAKERS`           |                     `2` | Number of market makers                |
+| `BOT_RANDOM_TRADERS`          |                     `4` | Number of random traders               |
+| `BOT_TREND_FOLLOWERS`         |                     `1` | Number of trend followers              |
+| `BOT_ACTIVITY`                |                     `1` | Speed, from 0.01 to 100                |
+| `BOT_MAX_COMMANDS_PER_SECOND` |                    `20` | Global cap, at most 200                |
+| `BOT_IDLE_AFTER_MS`           |                 `10000` | Time without viewers before a pause    |
+| `BOT_MEAN_PRICE`              |                 `10000` | Average of the fair price              |
+| `BOT_SEED`                    |                     `1` | Seed of the price and of all decisions |
+| `BOT_TOKEN_FILE`              | `.data/bots/tokens.json` | API tokens; never commit this file    |
+
 ## Exchange rules
 
 - **Integers only.** Prices go up to 1,000,000,000 and quantities up to
@@ -125,7 +231,8 @@ Every error has the form `{"error":{"code":"...","message":"..."}}`.
 ## Durability
 
 The only stored state is `command_log`, an append-only table with one versioned
-row per command. Balances, orders, results and token hashes are rebuilt from it.
+row per command. Balances, orders, results, candles and token hashes are rebuilt
+from it.
 
 1. **One order.** A sequencer takes waiting commands in batches and numbers them.
    A command's sequence number is also the ID of the order or account it creates.
@@ -207,6 +314,13 @@ rest are worst case.
   moments under concurrent load and restarted. Every acknowledged result must
   match a clean replay of the log, and retrying every order must create no
   duplicate.
+- **Stream:** clients that join under load must see every trade once and end with
+  the server's book. Other tests cover slow clients, limits, origins, invalid
+  messages, and that private data reaches only its owner.
+- **Client:** its book must equal the server's after random activity with 10% of the
+  messages lost, after disconnects and after a server restart.
+- **Bots:** tests against a real server check the balances, the rate cap, pausing
+  and resuming, restarts, and cleaning up after a crash.
 
 ## Benchmarks
 
@@ -253,6 +367,24 @@ Recovery of a log with 100,000 commands, median of five starts:
 | Mains   |            0.56 s |                                     1.1 s |
 | Battery |             1.6 s |                                     3.2 s |
 
+### Stream
+
+`npm run bench:stream` measures the time from the confirmed commit of a trade until
+a client has received it. The conditions are those above, on mains power. An order
+every 10 ms causes one trade each, for 12 seconds. Every client receives the book,
+trades and one-minute candles. The clients run in four other processes on the same
+laptop. The figures are the medians of three runs.
+
+| Clients | Delay p50 | Delay p99 | Order round trip p50 | Order round trip p99 |
+| ------: | --------: | --------: | -------------------: | -------------------: |
+|       1 |    0.5 ms |    1.0 ms |               2.9 ms |               5.2 ms |
+|     100 |    4.2 ms |   20.2 ms |               4.8 ms |              15.4 ms |
+|     500 |   14.2 ms |   40.8 ms |               9.0 ms |              38.0 ms |
+
+Trades are sent at once. Changes of the book and candles wait up to 100 ms longer
+because of conflation. Orders become slower with many clients, because sending to
+them shares a thread with the sequencer.
+
 ### Matching engine
 
 `npm run bench`, on the same laptop on battery power. Throughput is the median of
@@ -272,18 +404,26 @@ timer cost at 0.1 µs resolution.
 packages/
   engine/       src, tests, bench
   exchange/     src, tests
+  protocol/     message types and documentation
+  client/
+    src/          HTTP client, stream client, local order book
+    cli/          terminal view of the market
+  bots/
+    src/          process, rate cap, token file, fair price
+      strategies/   market maker, random trader, trend follower
   server/
     migrations/   plain SQL, applied in order at startup
     src/
       main.ts         process entry point and signals
       server.ts       startup and shutdown order
       sequencer.ts    ordering, batching, idempotency and recovery
-      state.ts        exchange and token index, rebuilt from the log
+      state.ts        exchange, candles and token index, rebuilt from the log
       log-format.ts   versioned encoding of commands
       database/       command log, writer lock and migrations
       http/           routes, validation and error format
-    dev/          local PostgreSQL and process helpers
-    bench/        HTTP load generator and recovery measurement
+      stream/         channels, connections, limits and slow clients
+    dev/          local PostgreSQL, demo and process helpers
+    bench/        HTTP load, recovery and stream measurements
     tests/        unit, integration, crash
 ```
 
@@ -294,7 +434,16 @@ packages/
 - **State grows without bound.** Every order result is kept in memory, because its
   client order ID stays reserved forever. Memory runs out long before the hard cap
   of 16 million orders.
-- **No rate limits.** Anyone who can reach the server can open accounts and fill
+- **Publishing shares a thread with the sequencer.** Hundreds of clients on a busy
+  market delay orders, as the benchmark shows.
+- **The log grows while somebody watches the demo.** With default settings the bots
+  send roughly ten commands per second. A forgotten `watch:market` keeps them busy.
+- **Viewers are counted by what clients say.** The count is a convenience for the
+  bots and not protected against false information.
+- **Candles reach back at most 10,000 periods** per interval, about a week for `1m`.
+- **No CORS headers.** Allowed web pages can use the stream, but not yet the HTTP API
+  from another origin.
+- **No rate limits on the HTTP API.** Anyone who can reach the server can open accounts and fill
   the log. Tokens neither expire nor can they be revoked. TLS is left to a proxy.
 - **One symbol, one writer, no failover.** A second instance waits for the lock and
   then exits.

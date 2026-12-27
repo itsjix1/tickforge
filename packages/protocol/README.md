@@ -1,0 +1,100 @@
+# Stream protocol, version 1
+
+Live data is served over WebSocket at `/v1/stream`. All messages are JSON text. The
+types in [`src/stream.ts`](src/stream.ts) and [`src/market.ts`](src/market.ts) are
+the exact reference; `@tickforge/client` implements everything described here.
+
+The server names the version in its first message. The version changes only when
+existing clients would break, so clients must ignore unknown message types and
+fields. The server is strict: it refuses unknown fields.
+
+## Connecting
+
+```text
+server  {"type":"hello","version":1,"heartbeatMs":15000}
+client  {"type":"auth","token":"tf_..."}                       only for private data
+server  {"type":"authenticated","accountId":7}
+client  {"type":"subscribe","channel":"book"}
+server  {"type":"snapshot","channel":"book","sequence":41,"bids":[...],"asks":[...]}
+server  {"type":"update","channel":"book","previous":41,"sequence":42,"bids":[...],"asks":[]}
+```
+
+`auth` must be the first message, or is left out for public data. The token never
+belongs in the URL: any query string is refused.
+
+Refused upgrades are answered with the error format of the HTTP API:
+
+| Status | Code                   | Reason                                     |
+| -----: | ---------------------- | ------------------------------------------ |
+|    400 | `VALIDATION_ERROR`     | The URL has a query string                 |
+|    403 | `ORIGIN_NOT_ALLOWED`   | The page's origin is not on the allowlist  |
+|    404 | `NOT_FOUND`            | Wrong path                                 |
+|    503 | `UNAVAILABLE`          | The server is starting, recovering or stopping |
+|    503 | `TOO_MANY_CONNECTIONS` | The connection limit is reached            |
+
+## Channels
+
+Messages to the server are `auth`, `subscribe` and `unsubscribe`. The last two name
+a channel, and `candles` also an `interval` of `1m`, `5m` or `15m`.
+
+| Channel   | Snapshot                                        | Update                                  | Sequence       |
+| --------- | ----------------------------------------------- | --------------------------------------- | -------------- |
+| `book`    | Best 100 levels per side                        | Changed levels; quantity 0 removes one  | Counter        |
+| `trades`  | Last 100 trades, oldest first                   | Every new trade                         | Last trade ID  |
+| `candles` | Last 100 candles, oldest first                  | New and changed candles                 | Last trade ID  |
+| `viewers` | Number of viewers                               | New number                              | Counter        |
+| `account` | Balances, up to 1,000 open orders, last 100 fills | Balances, changed orders, every new fill | Counter      |
+
+- **Book, candles and viewers** describe a state. Changes within the configured
+  interval, 100 ms by default, are combined into one update.
+- **Trades and account** updates are sent at once. One message can hold several
+  trades or fills, but none is ever dropped or merged.
+- **Account** needs authentication and concerns only the authenticated account. An
+  order that changed several times appears once, in its last state. A trade with
+  oneself gives two fills with the same trade ID.
+- **Viewers** counts the connections that receive the book, trades or candles.
+  Programs should subscribe with `"viewer":false` so that they are not counted.
+
+## Sequence numbers
+
+An update applies only if its `previous` equals the sequence of the local state.
+Sequences may advance by more than one, so compare with `previous` and do not add 1.
+If they differ, a message was missed: subscribe to the channel again. The answer is a
+new snapshot, and updates that arrive before it must be ignored.
+
+Counters start again when the server restarts, and the `account` counter also when
+nobody is subscribed. They are valid only within one connection. Trade IDs are
+permanent and can be used to continue after a reconnect.
+
+At least every `heartbeatMs` the server sends the current sequence of every
+subscription. A client whose own number differs has missed the last message:
+
+```json
+{"type":"heartbeat","sequences":{"book":42,"candles:1m":1093}}
+```
+
+If nothing arrives for about two and a half intervals, the connection is dead. The
+server also sends WebSocket pings and drops clients that do not answer.
+
+## Limits and errors
+
+| Limit                       | Value                                 | Consequence             |
+| --------------------------- | ------------------------------------- | ----------------------- |
+| Message size                | 4,096 bytes                           | Close 1009              |
+| Messages from a client      | 30 at once, then 10 per second        | Close 4003              |
+| Subscriptions               | 7 by default                          | `SUBSCRIPTION_LIMIT`    |
+| Unsent data for one client  | 1 MiB by default                      | Close 4002              |
+
+A refused request is answered with `{"type":"error","code":"...","message":"..."}`.
+The connection stays open after `SUBSCRIPTION_LIMIT`, `NOT_SUBSCRIBED` and a missing
+authentication. It is closed after the other errors.
+
+| Close code | Meaning                                       | What to do                   |
+| ---------: | --------------------------------------------- | ---------------------------- |
+|       1001 | The server is shutting down                   | Reconnect with backoff       |
+|       1009 | The message was too large                     | Fix the client               |
+|       1012 | The server is rebuilding its state            | Reconnect with backoff       |
+|       4000 | Invalid message                               | Fix the client               |
+|       4001 | Unknown token                                 | Do not retry with this token |
+|       4002 | The client read too slowly                    | Reconnect, subscribe to less |
+|       4003 | Too many messages                             | Send less                    |
