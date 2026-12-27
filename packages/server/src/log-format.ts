@@ -1,0 +1,80 @@
+import type {
+  CancelOrderCommand,
+  CreateAccountCommand,
+  PlaceOrderCommand,
+} from '@tickforge/exchange';
+
+/** Version written to new log rows. Older versions must stay readable. */
+export const LOG_VERSION = 1;
+
+export interface CreateAccountLogCommand extends CreateAccountCommand {
+  /** SHA-256 of the API token, in hex. The token itself is never stored. */
+  readonly tokenHash: string;
+}
+
+export type LogCommand = CreateAccountLogCommand | PlaceOrderCommand | CancelOrderCommand;
+
+export interface LogEntry {
+  readonly sequence: number;
+  readonly timestamp: number;
+  readonly command: LogCommand;
+}
+
+/** The stored log cannot be read, so the state cannot be rebuilt from it. */
+export class CorruptLogError extends Error {
+  override readonly name = 'CorruptLogError';
+}
+
+/** Lists each field explicitly, so that nothing else can end up in the log. */
+export function encodeCommand(command: LogCommand): string {
+  switch (command.type) {
+    case 'createAccount': {
+      const { type, cash, asset, tokenHash } = command;
+      return JSON.stringify({ type, cash, asset, tokenHash });
+    }
+    case 'placeOrder': {
+      const { type, accountId, clientOrderId, orderType, side, price, quantity } = command;
+      return JSON.stringify({ type, accountId, clientOrderId, orderType, side, price, quantity });
+    }
+    case 'cancelOrder': {
+      const { type, accountId, orderId } = command;
+      return JSON.stringify({ type, accountId, orderId });
+    }
+  }
+}
+
+const isInteger = (value: unknown) => Number.isSafeInteger(value);
+const isString = (value: unknown) => typeof value === 'string';
+
+const FIELDS: Record<LogCommand['type'], Record<string, (value: unknown) => boolean>> = {
+  createAccount: { cash: isInteger, asset: isInteger, tokenHash: isString },
+  placeOrder: {
+    accountId: isInteger,
+    clientOrderId: isString,
+    orderType: isString,
+    side: isString,
+    price: (value) => value === null || isInteger(value),
+    quantity: isInteger,
+  },
+  cancelOrder: { accountId: isInteger, orderId: isInteger },
+};
+
+export function decodeCommand(version: number, payload: unknown): LogCommand {
+  if (version !== LOG_VERSION) {
+    throw new CorruptLogError(`Unsupported log version ${version}`);
+  }
+  if (typeof payload !== 'object' || payload === null) {
+    throw new CorruptLogError('Payload is not an object');
+  }
+  const command = payload as Readonly<Record<string, unknown>>;
+  const { type } = command;
+  if (type !== 'createAccount' && type !== 'placeOrder' && type !== 'cancelOrder') {
+    throw new CorruptLogError('Unknown command type');
+  }
+  for (const [name, isValid] of Object.entries(FIELDS[type])) {
+    if (!isValid(command[name])) {
+      throw new CorruptLogError(`Invalid ${name} in ${type}`);
+    }
+  }
+  return command as unknown as LogCommand;
+}

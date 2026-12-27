@@ -1,0 +1,289 @@
+import type { Socket } from 'node:net';
+import type { Outcome, Rejection, RejectionCode } from '@tickforge/exchange';
+import Fastify, {
+  LogController,
+  type FastifyError,
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+} from 'fastify';
+import type { Config } from '../config.ts';
+import { ApiError, unavailable } from '../errors.ts';
+import type { Sequencer } from '../sequencer.ts';
+import { createToken, hashToken } from '../tokens.ts';
+import {
+  bookSchema,
+  cancelOrderSchema,
+  MAX_BOOK_LEVELS,
+  MAX_ORDERS_PER_PAGE,
+  MAX_TRADES,
+  noQuerySchema,
+  openOrdersSchema,
+  placeOrderSchema,
+  tradesSchema,
+  type PlaceOrderBody,
+} from './schemas.ts';
+
+const BODY_LIMIT_BYTES = 4_096;
+const REQUEST_TIMEOUT_MS = 30_000;
+
+export interface LogStream {
+  write(line: string): void;
+}
+
+/** Creates the HTTP server without routes, so that its logger can be used first. */
+export function createApp(logLevel: string, logStream?: LogStream) {
+  const app = Fastify({
+    bodyLimit: BODY_LIMIT_BYTES,
+    requestTimeout: REQUEST_TIMEOUT_MS,
+    // While shutting down, requests get this API's own error format instead.
+    return503OnClosing: false,
+    logController: new LogController({ disableRequestLogging: true }),
+    logger: {
+      level: logLevel,
+      ...(logStream && { stream: logStream }),
+      serializers: {
+        // Headers and query strings are left out because they may hold tokens.
+        req: (request) => ({ method: request.method, path: request.url.split('?', 1)[0] }),
+      },
+    },
+    ajv: { customOptions: { coerceTypes: false, removeAdditional: false } },
+    frameworkErrors: (error, _request, reply: FastifyReply) => {
+      void sendError(reply, 400, 'BAD_REQUEST', error.message);
+    },
+    clientErrorHandler: rejectMalformedRequest,
+  });
+
+  // Accepted by default, but every body of this API is JSON.
+  app.removeContentTypeParser('text/plain');
+
+  app.setErrorHandler<FastifyError | ApiError>((error, request, reply) => {
+    if (error instanceof ApiError) {
+      if (error.statusCode === 503) {
+        void reply.header('retry-after', '1');
+      }
+      return sendError(reply, error.statusCode, error.code, error.message);
+    }
+    if (error.validation !== undefined) {
+      return sendError(reply, 400, 'VALIDATION_ERROR', error.message);
+    }
+    switch (error.statusCode) {
+      case 400:
+        return sendError(reply, 400, 'BAD_REQUEST', error.message);
+      case 413:
+        return sendError(reply, 413, 'PAYLOAD_TOO_LARGE', error.message);
+      case 415:
+        return sendError(reply, 415, 'UNSUPPORTED_MEDIA_TYPE', 'Send application/json');
+      default:
+        request.log.error({ err: error, req: request }, 'Request failed');
+        return sendError(reply, 500, 'INTERNAL_ERROR', 'Something went wrong');
+    }
+  });
+  app.setNotFoundHandler((_request, reply) =>
+    sendError(reply, 404, 'NOT_FOUND', 'No such endpoint'),
+  );
+  return app;
+}
+
+export function registerRoutes(
+  app: FastifyInstance,
+  sequencer: Sequencer,
+  { demoCash, demoAsset }: Pick<Config, 'demoCash' | 'demoAsset'>,
+): void {
+  app.get('/health', (_request, reply) => {
+    const { status } = sequencer;
+    return status === 'running'
+      ? { status: 'ok', lastSequence: sequencer.state.exchange.lastSequence }
+      : reply.code(503).send({ status });
+  });
+
+  app.get<{ Querystring: { levels?: string } }>(
+    '/v1/book',
+    { schema: bookSchema },
+    ({ query }) => {
+      const levels = parseLimit('levels', query.levels, 20, MAX_BOOK_LEVELS);
+      return sequencer.state.exchange.depth(levels);
+    },
+  );
+
+  app.get<{ Querystring: { limit?: string } }>(
+    '/v1/trades',
+    { schema: tradesSchema },
+    ({ query }) => {
+      const limit = parseLimit('limit', query.limit, 50, MAX_TRADES);
+      return { trades: sequencer.state.exchange.recentTrades(limit) };
+    },
+  );
+
+  app.post('/v1/accounts', { schema: noQuerySchema }, async (_request, reply) => {
+    const token = createToken();
+    const { outcome } = await sequencer.submit({
+      type: 'createAccount',
+      cash: demoCash,
+      asset: demoAsset,
+      tokenHash: hashToken(token),
+    });
+    if (outcome.type !== 'accountCreated') {
+      throw refusal(outcome);
+    }
+    return reply
+      .code(201)
+      .header('cache-control', 'no-store')
+      .send({ ...outcome.account, token });
+  });
+
+  /** Runs before the body is parsed, so strangers cannot probe validation. */
+  const accountIds = new WeakMap<FastifyRequest, number>();
+  const authenticate = (request: FastifyRequest, _reply: FastifyReply, done: () => void) => {
+    const token = /^Bearer ([\w-]{1,128})$/i.exec(request.headers.authorization ?? '')?.[1];
+    const accountId =
+      token === undefined ? null : sequencer.state.findAccountId(hashToken(token));
+    if (accountId === null) {
+      throw new ApiError(401, 'UNAUTHORIZED', 'Send a valid API token as a bearer token');
+    }
+    accountIds.set(request, accountId);
+    done();
+  };
+  const accountIdOf = (request: FastifyRequest): number => {
+    const accountId = accountIds.get(request);
+    if (accountId === undefined) {
+      throw new Error('Route is missing authentication');
+    }
+    return accountId;
+  };
+
+  app.get(
+    '/v1/account',
+    { schema: noQuerySchema, onRequest: authenticate },
+    (request) => {
+      const account = sequencer.state.exchange.account(accountIdOf(request));
+      if (account === null) {
+        throw unavailable();
+      }
+      return account;
+    },
+  );
+
+  app.get<{ Querystring: { limit?: string; after?: string } }>(
+    '/v1/orders',
+    { schema: openOrdersSchema, onRequest: authenticate },
+    (request) => {
+      const { limit, after } = request.query;
+      const orders = sequencer.state.exchange.openOrders(
+        accountIdOf(request),
+        parseLimit('limit', limit, 100, MAX_ORDERS_PER_PAGE),
+        Number(after ?? 0),
+      );
+      return { orders };
+    },
+  );
+
+  app.post<{ Body: PlaceOrderBody }>(
+    '/v1/orders',
+    { schema: placeOrderSchema, onRequest: authenticate },
+    async (request, reply) => {
+      const { clientOrderId, type, side, price, quantity } = request.body;
+      if ((type === 'market') !== (price === undefined)) {
+        throw new ApiError(
+          400,
+          'VALIDATION_ERROR',
+          type === 'market'
+            ? 'body must NOT have property price for a market order'
+            : `body must have required property price for a ${type} order`,
+        );
+      }
+      const { outcome, replayed } = await sequencer.submit({
+        type: 'placeOrder',
+        accountId: accountIdOf(request),
+        clientOrderId,
+        orderType: type,
+        side,
+        price: price ?? null,
+        quantity,
+      });
+      if (replayed) {
+        void reply.header('idempotent-replay', 'true');
+      }
+      if (outcome.type !== 'orderPlaced') {
+        throw refusal(outcome);
+      }
+      const { rejection, ...placement } = outcome.placement;
+      if (rejection !== null) {
+        throw toApiError(rejection);
+      }
+      return reply.code(201).send(placement);
+    },
+  );
+
+  app.delete<{ Params: { orderId: string } }>(
+    '/v1/orders/:orderId',
+    { schema: cancelOrderSchema, onRequest: authenticate },
+    async (request) => {
+      const orderId = Number(request.params.orderId);
+      if (!Number.isSafeInteger(orderId)) {
+        throw new ApiError(400, 'VALIDATION_ERROR', 'params/orderId is out of range');
+      }
+      const { outcome } = await sequencer.submit({
+        type: 'cancelOrder',
+        accountId: accountIdOf(request),
+        orderId,
+      });
+      if (outcome.type !== 'orderCancelled') {
+        throw refusal(outcome);
+      }
+      return outcome.cancellation;
+    },
+  );
+}
+
+const REJECTION_STATUS: Partial<Record<RejectionCode, number>> = {
+  ORDER_NOT_FOUND: 404,
+  ORDER_NOT_OPEN: 409,
+};
+
+function toApiError({ code, message }: Rejection): ApiError {
+  return new ApiError(REJECTION_STATUS[code] ?? 422, code, message);
+}
+
+function refusal(outcome: Outcome): Error {
+  return outcome.type === 'rejected'
+    ? toApiError(outcome.rejection)
+    : new Error(`Unexpected outcome ${outcome.type}`);
+}
+
+function parseLimit(
+  name: string,
+  text: string | undefined,
+  fallback: number,
+  max: number,
+): number {
+  const value = text === undefined ? fallback : Number(text);
+  if (value < 1 || value > max) {
+    throw new ApiError(400, 'VALIDATION_ERROR', `querystring/${name} must be from 1 to ${max}`);
+  }
+  return value;
+}
+
+function errorBody(code: string, message: string) {
+  return { error: { code, message } };
+}
+
+function sendError(reply: FastifyReply, statusCode: number, code: string, message: string) {
+  if (statusCode === 401) {
+    void reply.header('www-authenticate', 'Bearer');
+  }
+  return reply.code(statusCode).send(errorBody(code, message));
+}
+
+/** Answers input that is not valid HTTP, for which no request object exists. */
+function rejectMalformedRequest(_error: Error, socket: Socket): void {
+  if (!socket.writable) {
+    socket.destroy();
+    return;
+  }
+  const body = JSON.stringify(errorBody('BAD_REQUEST', 'Malformed HTTP request'));
+  socket.end(
+    'HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Type: application/json\r\n' +
+      `Content-Length: ${body.length}\r\n\r\n${body}`,
+  );
+}

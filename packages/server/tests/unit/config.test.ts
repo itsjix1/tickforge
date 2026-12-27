@@ -1,0 +1,27 @@
+import { describe, expect, it } from 'vitest';
+import { loadConfig } from '../../src/config.ts';
+
+const DATABASE_URL = 'postgresql://user:hunter2@db.example/app';
+
+describe('loadConfig', () => {
+  it('needs only a database URL', () => {
+    expect(loadConfig({ DATABASE_URL })).toMatchObject({
+      databaseUrl: DATABASE_URL,
+      host: '127.0.0.1',
+      port: 3000,
+    });
+  });
+
+  it.each([
+    [{}, 'DATABASE_URL'],
+    [{ DATABASE_URL: 'mysql://user:hunter2@db.example/app' }, 'DATABASE_URL'],
+    [{ DATABASE_URL: 'postgresql://user:hunter2@bad host/app' }, 'DATABASE_URL'],
+    [{ DATABASE_URL, PORT: '70000' }, 'PORT'],
+    [{ DATABASE_URL, MAX_QUEUE: '0' }, 'MAX_QUEUE'],
+    [{ DATABASE_URL, DEMO_CASH: '1.5' }, 'DEMO_CASH'],
+    [{ DATABASE_URL, LOG_LEVEL: 'loud' }, 'LOG_LEVEL'],
+  ])('rejects %j without repeating the password', (env, name) => {
+    expect(() => loadConfig(env)).toThrow(name);
+    expect(() => loadConfig(env)).not.toThrow('hunter2');
+  });
+});
