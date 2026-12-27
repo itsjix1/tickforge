@@ -12,6 +12,7 @@
     "packages/exchange",
     "packages/protocol",
     "packages/client",
+    "packages/bots",
     "packages/server"
   ],
   "scripts": {
@@ -20,6 +21,8 @@
     "test": "npm run test --workspaces --if-present",
     "build": "npm run build --workspaces",
     "dev": "npm run dev -w @tickforge/server",
+    "demo": "npm run demo -w @tickforge/server",
+    "bots": "npm run dev -w @tickforge/bots",
     "watch:market": "npm run watch:market -w @tickforge/client --",
     "start": "npm run start -w @tickforge/server",
     "bench": "npm run bench -w @tickforge/engine",

@@ -1,0 +1,27 @@
+{
+  "name": "@tickforge/bots",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Trading bots with fake money that use only the public API of Tickforge.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "@tickforge/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "start": "node dist/main.js",
+    "dev": "node --conditions=@tickforge/source src/main.ts"
+  },
+  "dependencies": {
+    "@tickforge/client": "0.1.0"
+  }
+}
