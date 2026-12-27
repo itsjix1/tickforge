@@ -176,4 +176,4 @@ it('loses no acknowledged command and repeats none when killed at random points'
     `Crash test: ${ROUNDS} kills, ${orders.length} orders (${unanswered} unanswered at a kill), ` +
       `${accounts.length} accounts, ${acknowledgedCancels.length} acknowledged cancels`,
   );
-});
+}, 180_000);

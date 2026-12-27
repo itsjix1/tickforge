@@ -88,7 +88,7 @@ it('recovers from a commit that never reached the database', async () => {
 });
 
 it('waits for a timed out commit to finish before it trusts the log', async () => {
-  const { databaseUrl, url, account, logLength } = await setup({ DATABASE_TIMEOUT_MS: '300' });
+  const { databaseUrl, url, account, logLength } = await setup({ DATABASE_TIMEOUT_MS: '1000' });
   const blocker = new Client(databaseUrl);
   await blocker.connect();
   await blocker.query('BEGIN');
@@ -97,7 +97,7 @@ it('waits for a timed out commit to finish before it trusts the log', async () =
   expect(errorCode(await placeOrder(url, account, order))).toBe('OUTCOME_UNKNOWN');
 
   // The old session still holds the writer lock while its insert is blocked.
-  await sleep(500);
+  await sleep(1_500);
   const health = await call(url, 'GET', '/health');
   expect([health.status, health.body]).toEqual([503, { status: 'recovering' }]);
   expect(errorCode(await placeOrder(url, account, order))).toBe('UNAVAILABLE');

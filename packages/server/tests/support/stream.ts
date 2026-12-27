@@ -103,9 +103,9 @@ export function expectContinuous(messages: readonly ChannelMessage[]): void {
 }
 
 /** Applies book messages in the simplest possible way. */
-export function rebuildBook(probe: StreamProbe) {
+export function rebuildBook(messages: readonly Extract<ChannelMessage, { channel: 'book' }>[]) {
   const sides = { bids: new Map<number, object>(), asks: new Map<number, object>() };
-  for (const message of probe.of('book')) {
+  for (const message of messages) {
     for (const side of ['bids', 'asks'] as const) {
       if (message.type === 'snapshot') {
         sides[side].clear();

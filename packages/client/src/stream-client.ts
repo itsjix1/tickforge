@@ -1,0 +1,472 @@
+import {
+  channelKey,
+  CloseCode,
+  PROTOCOL_VERSION,
+  SNAPSHOT_FILLS,
+  STREAM_PATH,
+  type Account,
+  type AccountFill,
+  type AccountSnapshot,
+  type AccountUpdate,
+  type Candle,
+  type CandleInterval,
+  type ChannelKey,
+  type ChannelName,
+  type ClientMessage,
+  type HeartbeatMessage,
+  type OpenOrder,
+  type OrderUpdate,
+  type ServerMessage,
+  type SnapshotMessage,
+  type Trade,
+  type TradesSnapshot,
+  type UpdateMessage,
+} from '@tickforge/protocol';
+import { reconnectDelay } from './backoff.ts';
+import { OrderBook } from './order-book.ts';
+
+/** Time to connect and to receive the first message. */
+const CONNECT_TIMEOUT_MS = 10_000;
+/** Heartbeat intervals without any message after which a connection is dead. */
+const MISSED_HEARTBEATS = 2.5;
+/** A connection that lasted this long resets the backoff. */
+const STABLE_AFTER_MS = 5_000;
+
+/**
+ * `unauthorized` and `unsupported` are final, like `closed`: the token is
+ * unknown, or the server speaks another version of the protocol.
+ */
+export type StreamStatus =
+  | 'connecting'
+  | 'connected'
+  | 'disconnected'
+  | 'unauthorized'
+  | 'unsupported'
+  | 'closed';
+
+export interface AccountState {
+  readonly account: Account;
+  readonly openOrders: ReadonlyMap<number, OpenOrder>;
+  /** False if the account had more open orders than a snapshot can hold. */
+  readonly hasAllOrders: boolean;
+}
+
+export interface StreamHandlers {
+  onStatus?(status: StreamStatus): void;
+  /** The book changed or was synchronized again. */
+  onBook?(book: OrderBook): void;
+  /**
+   * New trades, oldest first, each exactly once. `missed` counts trades that
+   * happened while disconnected and are too old for the snapshot. The first
+   * call has `isInitial` set and contains trades from before the subscription.
+   */
+  onTrades?(event: {
+    readonly trades: readonly Trade[];
+    readonly missed: number;
+    readonly isInitial: boolean;
+  }): void;
+  /** Each candle replaces the one with its open time, or all if `isSnapshot`. */
+  onCandles?(event: {
+    readonly interval: CandleInterval;
+    readonly candles: readonly Candle[];
+    readonly isSnapshot: boolean;
+  }): void;
+  onViewers?(viewers: number): void;
+  /**
+   * Fills arrive exactly once. `mayHaveMissedFills` means that more fills
+   * happened while disconnected than a snapshot can hold.
+   */
+  onAccount?(
+    state: AccountState,
+    changes: {
+      readonly orders: readonly OrderUpdate[];
+      readonly fills: readonly AccountFill[];
+      readonly mayHaveMissedFills: boolean;
+      readonly isInitial: boolean;
+    },
+  ): void;
+  /** A message was missed and a new snapshot was requested. */
+  onGap?(channel: ChannelKey): void;
+  /** The server refused a request, for example because of a limit. */
+  onError?(code: string, message: string): void;
+}
+
+export interface StreamClientOptions {
+  /** URL of the HTTP API, for example `http://127.0.0.1:3000`. */
+  readonly baseUrl: string;
+  readonly channels: readonly ChannelName[];
+  readonly handlers: StreamHandlers;
+  /** Needed for the account channel. */
+  readonly token?: string;
+  /** False for programs, so that they do not count as viewers. */
+  readonly viewer?: boolean;
+  readonly minBackoffMs?: number;
+  readonly maxBackoffMs?: number;
+  readonly random?: () => number;
+  readonly webSocket?: typeof globalThis.WebSocket;
+}
+
+interface Subscription {
+  readonly name: ChannelName;
+  /** Sequence of the local state, or `null` while waiting for a snapshot. */
+  sequence: number | null;
+  /** Heartbeats received while waiting. The snapshot itself can be missed. */
+  heartbeatsWaited: number;
+}
+
+/**
+ * Keeps local copies of the subscribed channels. A gap in the sequence numbers
+ * leads to a new snapshot, a lost or silent connection to a new connection.
+ */
+export class StreamClient {
+  /** Contents are out of date unless `isSynchronized('book')`. */
+  readonly book = new OrderBook();
+  readonly #options: StreamClientOptions;
+  readonly #handlers: StreamHandlers;
+  readonly #backoff: { readonly minBackoffMs: number; readonly maxBackoffMs: number };
+  readonly #subscriptions: ReadonlyMap<ChannelKey, Subscription>;
+  #socket: WebSocket | null = null;
+  #status: StreamStatus = 'closed';
+  #attempt = 0;
+  #connectedAt: number | null = null;
+  #silenceLimitMs = CONNECT_TIMEOUT_MS;
+  #watchdog: ReturnType<typeof setTimeout> | undefined;
+  #reconnect: ReturnType<typeof setTimeout> | undefined;
+  #lastTradeId: number | null = null;
+  #lastFillTradeId: number | null = null;
+  #openOrders = new Map<number, OpenOrder>();
+  #hasAllOrders = true;
+  #accountState: AccountState | null = null;
+
+  constructor(options: StreamClientOptions) {
+    this.#options = options;
+    this.#handlers = options.handlers;
+    this.#backoff = {
+      minBackoffMs: options.minBackoffMs ?? 250,
+      maxBackoffMs: options.maxBackoffMs ?? 15_000,
+    };
+    this.#subscriptions = new Map(
+      options.channels.map((name) => [
+        channelKey(name),
+        { name, sequence: null, heartbeatsWaited: 0 },
+      ]),
+    );
+  }
+
+  get status(): StreamStatus {
+    return this.#status;
+  }
+
+  get accountState(): AccountState | null {
+    return this.#accountState;
+  }
+
+  /** True if the local copy continues the server's messages without a gap. */
+  isSynchronized(channel: ChannelKey): boolean {
+    return (this.#subscriptions.get(channel)?.sequence ?? null) !== null;
+  }
+
+  sequenceOf(channel: ChannelKey): number | null {
+    return this.#subscriptions.get(channel)?.sequence ?? null;
+  }
+
+  start(): void {
+    if (this.#socket === null && this.#reconnect === undefined) {
+      this.#connect();
+    }
+  }
+
+  close(): void {
+    this.#stop('closed');
+  }
+
+  #connect(): void {
+    this.#reconnect = undefined;
+    this.#attempt += 1;
+    this.#setStatus('connecting');
+    if (this.#status !== 'connecting') {
+      return; // The status handler closed the client.
+    }
+    const url = new URL(this.#options.baseUrl);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    url.pathname = STREAM_PATH;
+    const socket = new (this.#options.webSocket ?? globalThis.WebSocket)(url);
+    this.#socket = socket;
+    this.#silenceLimitMs = CONNECT_TIMEOUT_MS;
+    this.#resetWatchdog();
+
+    socket.addEventListener('message', (event: { readonly data: unknown }) => {
+      if (this.#socket === socket && typeof event.data === 'string') {
+        this.#resetWatchdog();
+        this.#receive(JSON.parse(event.data) as ServerMessage);
+      }
+    });
+    socket.addEventListener('close', (event: { readonly code: number }) => {
+      if (this.#socket === socket) {
+        this.#disconnected(event.code);
+      }
+    });
+    // A close event always follows.
+    socket.addEventListener('error', () => undefined);
+  }
+
+  #disconnected(code: number | null): void {
+    if (code === CloseCode.UNAUTHORIZED) {
+      this.#stop('unauthorized');
+      return;
+    }
+    this.#dropSocket();
+    if (
+      this.#connectedAt !== null &&
+      performance.now() - this.#connectedAt >= STABLE_AFTER_MS
+    ) {
+      this.#attempt = 0;
+    }
+    this.#connectedAt = null;
+    this.#reconnect = setTimeout(
+      () => {
+        this.#connect();
+      },
+      reconnectDelay(this.#attempt + 1, this.#backoff, this.#options.random ?? Math.random),
+    );
+    this.#setStatus('disconnected');
+  }
+
+  #stop(status: StreamStatus): void {
+    clearTimeout(this.#reconnect);
+    this.#reconnect = undefined;
+    this.#dropSocket();
+    this.#attempt = 0;
+    this.#connectedAt = null;
+    this.#setStatus(status);
+  }
+
+  /** Forgets the socket first, so that its late events are ignored. */
+  #dropSocket(): void {
+    clearTimeout(this.#watchdog);
+    const socket = this.#socket;
+    this.#socket = null;
+    socket?.close();
+    for (const subscription of this.#subscriptions.values()) {
+      subscription.sequence = null;
+    }
+  }
+
+  #resetWatchdog(): void {
+    clearTimeout(this.#watchdog);
+    this.#watchdog = setTimeout(() => {
+      this.#disconnected(null);
+    }, this.#silenceLimitMs);
+  }
+
+  #receive(message: ServerMessage): void {
+    switch (message.type) {
+      case 'hello':
+        if (message.version !== PROTOCOL_VERSION) {
+          this.#stop('unsupported');
+          return;
+        }
+        this.#connectedAt = performance.now();
+        this.#silenceLimitMs = message.heartbeatMs * MISSED_HEARTBEATS;
+        this.#resetWatchdog();
+        if (this.#options.token !== undefined) {
+          this.#send({ type: 'auth', token: this.#options.token });
+        }
+        for (const subscription of this.#subscriptions.values()) {
+          this.#requestSnapshot(subscription);
+        }
+        this.#setStatus('connected');
+        break;
+      case 'snapshot':
+        this.#receiveSnapshot(message);
+        break;
+      case 'update':
+        this.#receiveUpdate(message);
+        break;
+      case 'heartbeat':
+        this.#receiveHeartbeat(message);
+        break;
+      case 'error':
+        this.#handlers.onError?.(message.code, message.message);
+        break;
+      default:
+        // Confirmations, and message types added by newer servers.
+        break;
+    }
+  }
+
+  #receiveSnapshot(message: SnapshotMessage): void {
+    const subscription = this.#subscriptions.get(channelKey(message));
+    if (subscription === undefined) {
+      return;
+    }
+    subscription.sequence = message.sequence;
+    switch (message.channel) {
+      case 'book':
+        this.book.replace(message);
+        this.#handlers.onBook?.(this.book);
+        break;
+      case 'trades':
+        this.#continueTrades(message);
+        break;
+      case 'candles': {
+        const { interval, candles } = message;
+        this.#handlers.onCandles?.({ interval, candles, isSnapshot: true });
+        break;
+      }
+      case 'viewers':
+        this.#handlers.onViewers?.(message.viewers);
+        break;
+      case 'account':
+        this.#replaceAccount(message);
+        break;
+    }
+  }
+
+  #receiveUpdate(message: UpdateMessage): void {
+    const key = channelKey(message);
+    const subscription = this.#subscriptions.get(key);
+    if (subscription === undefined || subscription.sequence === null) {
+      return; // Sent before the snapshot that is on its way.
+    }
+    if (message.previous !== subscription.sequence) {
+      this.#recoverFromGap(key, subscription);
+      return;
+    }
+    subscription.sequence = message.sequence;
+    switch (message.channel) {
+      case 'book':
+        this.book.update(message);
+        this.#handlers.onBook?.(this.book);
+        break;
+      case 'trades':
+        this.#lastTradeId = message.sequence;
+        this.#handlers.onTrades?.({ trades: message.trades, missed: 0, isInitial: false });
+        break;
+      case 'candles': {
+        const { interval, candles } = message;
+        this.#handlers.onCandles?.({ interval, candles, isSnapshot: false });
+        break;
+      }
+      case 'viewers':
+        this.#handlers.onViewers?.(message.viewers);
+        break;
+      case 'account':
+        this.#updateAccount(message);
+        break;
+    }
+  }
+
+  #receiveHeartbeat({ sequences }: HeartbeatMessage): void {
+    for (const [key, subscription] of this.#subscriptions) {
+      if (subscription.sequence !== null) {
+        if (sequences[key] !== subscription.sequence) {
+          this.#recoverFromGap(key, subscription);
+        }
+      } else {
+        subscription.heartbeatsWaited += 1;
+        if (subscription.heartbeatsWaited > 1) {
+          this.#requestSnapshot(subscription);
+        }
+      }
+    }
+  }
+
+  #recoverFromGap(key: ChannelKey, subscription: Subscription): void {
+    this.#requestSnapshot(subscription);
+    this.#handlers.onGap?.(key);
+  }
+
+  #requestSnapshot(subscription: Subscription): void {
+    subscription.sequence = null;
+    subscription.heartbeatsWaited = 0;
+    const { viewer } = this.#options;
+    this.#send({
+      type: 'subscribe',
+      ...subscription.name,
+      ...(viewer !== undefined && { viewer }),
+    });
+  }
+
+  /** Reports the trades of a snapshot that were not reported before. */
+  #continueTrades({ sequence, trades }: TradesSnapshot): void {
+    const last = this.#lastTradeId;
+    this.#lastTradeId = sequence;
+    // A lower ID than before means that the server has a new, empty log.
+    if (last === null || sequence < last) {
+      this.#handlers.onTrades?.({ trades, missed: 0, isInitial: true });
+      return;
+    }
+    const fresh = trades.filter((trade) => trade.tradeId > last);
+    if (fresh.length > 0) {
+      const missed = sequence - last - fresh.length;
+      this.#handlers.onTrades?.({ trades: fresh, missed, isInitial: false });
+    }
+  }
+
+  #replaceAccount(message: AccountSnapshot): void {
+    this.#openOrders = new Map(message.openOrders.map((order) => [order.orderId, order]));
+    this.#hasAllOrders = !message.hasMoreOrders;
+    const last = this.#lastFillTradeId;
+    const { recentFills } = message;
+    // Both fills of a self-trade share an ID, and always arrive together.
+    const fresh = last === null ? recentFills : recentFills.filter((f) => f.tradeId > last);
+    this.#lastFillTradeId = recentFills.at(-1)?.tradeId ?? last ?? 0;
+    this.#publishAccount(message.account, {
+      orders: [],
+      fills: fresh,
+      mayHaveMissedFills: last !== null && fresh.length === SNAPSHOT_FILLS,
+      isInitial: last === null,
+    });
+  }
+
+  #updateAccount({ account, orders, fills }: AccountUpdate): void {
+    for (const { orderId, clientOrderId, side, price, quantity, ...order } of orders) {
+      if (order.status === 'open' && price !== null) {
+        const { remainingQuantity } = order;
+        this.#openOrders.set(orderId, {
+          orderId,
+          clientOrderId,
+          side,
+          price,
+          quantity,
+          remainingQuantity,
+        });
+      } else {
+        this.#openOrders.delete(orderId);
+      }
+    }
+    this.#lastFillTradeId = fills.at(-1)?.tradeId ?? this.#lastFillTradeId;
+    this.#publishAccount(account, {
+      orders,
+      fills,
+      mayHaveMissedFills: false,
+      isInitial: false,
+    });
+  }
+
+  #publishAccount(
+    account: Account,
+    changes: Parameters<NonNullable<StreamHandlers['onAccount']>>[1],
+  ): void {
+    this.#accountState = {
+      account,
+      openOrders: this.#openOrders,
+      hasAllOrders: this.#hasAllOrders,
+    };
+    this.#handlers.onAccount?.(this.#accountState, changes);
+  }
+
+  #send(message: ClientMessage): void {
+    if (this.#socket?.readyState === 1) {
+      this.#socket.send(JSON.stringify(message));
+    }
+  }
+
+  #setStatus(status: StreamStatus): void {
+    if (status !== this.#status) {
+      this.#status = status;
+      this.#handlers.onStatus?.(status);
+    }
+  }
+}

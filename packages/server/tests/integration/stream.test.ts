@@ -64,7 +64,7 @@ describe('public channels', () => {
         trades: allTrades.length,
         'candles:1m': allTrades.length,
       });
-      expect(rebuildBook(probe)).toEqual(state.exchange.depth(100));
+      expect(rebuildBook(probe.of('book'))).toEqual(state.exchange.depth(100));
       const trades = probe.of('trades').flatMap((message) => message.trades);
       expect(trades).toEqual(allTrades.slice(-trades.length));
 
@@ -125,7 +125,7 @@ describe('public channels', () => {
     const updates = probe.of('book').length - 1;
     expect(updates).toBeGreaterThan(0);
     expect(updates).toBeLessThanOrEqual(intervals + 1);
-    expect(rebuildBook(probe).asks).toEqual([{ price: 10, quantity: 932, orderCount: 1 }]);
+    expect(rebuildBook(probe.of('book')).asks).toEqual([{ price: 10, quantity: 932, orderCount: 1 }]);
   });
 
   it('send a new snapshot when a client subscribes again', async () => {
@@ -447,7 +447,7 @@ it('disconnects a slow client without delaying orders or other clients', async (
   await sleep(100);
   expectContinuous(fast.of('book'));
   expectContinuous(fast.of('trades'));
-  expect(rebuildBook(fast)).toEqual((await call(url, 'GET', '/v1/book?levels=100')).body);
+  expect(rebuildBook(fast.of('book'))).toEqual((await call(url, 'GET', '/v1/book?levels=100')).body);
   // No round of traffic had to wait for the blocked connection.
   expect(Math.max(...durations)).toBeLessThan(10_000);
 }, 90_000);

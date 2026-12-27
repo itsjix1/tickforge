@@ -1,0 +1,27 @@
+{
+  "name": "@tickforge/client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Typed HTTP and WebSocket client for Tickforge, for browsers and Node.js.",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "@tickforge/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.build.json --noEmit --rootDir .. --customConditions @tickforge/source && tsc -p tsconfig.json",
+    "test": "vitest run",
+    "watch:market": "node --conditions=@tickforge/source cli/watch.ts"
+  },
+  "dependencies": {
+    "@tickforge/protocol": "0.1.0"
+  }
+}
