@@ -13,8 +13,9 @@ import type {
   CancelOrderCommand,
   CreateAccountCommand,
   ExchangeSnapshot,
-  Fill,
+  Execution,
   OpenOrder,
+  OrderView,
   Outcome,
   Placement,
   PlaceOrderCommand,
@@ -70,6 +71,11 @@ export class Exchange {
     return this.#lastSequence;
   }
 
+  /** Trades are numbered consecutively from 1. */
+  get lastTradeId(): number {
+    return this.#lastTradeId;
+  }
+
   /**
    * Applies the next command of the log. Commands that break a rule are
    * rejected and change no balance and no order.
@@ -98,6 +104,22 @@ export class Exchange {
   account(accountId: number): AccountView | null {
     const account = this.#accounts.get(accountId);
     return account === undefined ? null : viewAccount(account);
+  }
+
+  /** An order that was accepted at some point, or `null`. */
+  order(orderId: number): OrderView | null {
+    const order = this.#orders.get(orderId);
+    return order === undefined
+      ? null
+      : {
+          orderId,
+          accountId: order.account.id,
+          clientOrderId: order.clientOrderId,
+          side: order.side,
+          price: order.price,
+          quantity: order.quantity,
+          remainingQuantity: order.remaining,
+        };
   }
 
   /** An account's resting orders with an ID above `afterOrderId`, oldest first. */
@@ -191,12 +213,13 @@ export class Exchange {
 
     // From here on the result is remembered, including business rejections.
     const refusal = invalid ?? this.#reserveFunds(account, command);
-    const placement =
+    const { status, executions } =
       refusal === null
         ? this.#execute(orderId, timestamp, account, command)
-        : describePlacement(orderId, command, 'rejected', [], refusal);
+        : { status: 'rejected' as const, executions: [] };
+    const placement = describePlacement(orderId, command, status, executions, refusal);
     account.placements.set(command.clientOrderId, placement);
-    return { type: 'orderPlaced', placement };
+    return { type: 'orderPlaced', placement, executions };
   }
 
   /** Reserves the most the order can cost, or explains why it cannot. */
@@ -243,7 +266,7 @@ export class Exchange {
     timestamp: number,
     account: Account,
     command: PlaceOrderCommand,
-  ): Placement {
+  ): { status: Placement['status']; executions: Execution[] } {
     const { clientOrderId, orderType, side, price, quantity } = command;
     const order: Order = {
       id: orderId,
@@ -267,14 +290,14 @@ export class Exchange {
             quantity,
           });
 
-    const fills: Fill[] = [];
+    const executions: Execution[] = [];
     let status: Placement['status'] = 'filled';
     for (const event of events) {
       switch (event.type) {
         case 'accepted':
           break;
         case 'trade':
-          fills.push(this.#settle(order, event, timestamp));
+          executions.push(this.#settle(order, event, timestamp));
           break;
         case 'rested':
           account.openOrders.set(orderId, order);
@@ -288,11 +311,11 @@ export class Exchange {
           throw new InvariantError(`Engine rejected order ${orderId}: ${event.error.code}`);
       }
     }
-    return describePlacement(orderId, command, status, fills, null);
+    return { status, executions };
   }
 
   /** Exchanges cash for assets between the taker and the resting order. */
-  #settle(taker: Order, trade: TradeEvent, timestamp: number): Fill {
+  #settle(taker: Order, trade: TradeEvent, timestamp: number): Execution {
     const maker = this.#orders.get(trade.makerOrderId);
     if (maker === undefined) {
       throw new InvariantError(`Order ${trade.makerOrderId} traded but is unknown`);
@@ -314,13 +337,19 @@ export class Exchange {
     }
 
     this.#lastTradeId += 1;
-    const tradeId = this.#lastTradeId;
-    this.#trades.push({ tradeId, price, quantity, takerSide: trade.takerSide, timestamp });
+    const settled: Trade = {
+      tradeId: this.#lastTradeId,
+      price,
+      quantity,
+      takerSide: trade.takerSide,
+      timestamp,
+    };
+    this.#trades.push(settled);
     // Trimmed in bulk, so that the cost per trade stays constant.
     if (this.#trades.length >= 2 * MAX_RECENT_TRADES) {
       this.#trades.splice(0, this.#trades.length - MAX_RECENT_TRADES);
     }
-    return { tradeId, price, quantity };
+    return { trade: settled, makerOrderId: maker.id };
   }
 
   #cancelOrder({ accountId, orderId }: CancelOrderCommand): Outcome {
@@ -365,10 +394,15 @@ function describePlacement(
   orderId: number,
   command: PlaceOrderCommand,
   status: Placement['status'],
-  fills: readonly Fill[],
+  executions: readonly Execution[],
   refusal: Rejection | null,
 ): Placement {
   const { clientOrderId, orderType, side, price, quantity } = command;
+  const fills = executions.map(({ trade }) => ({
+    tradeId: trade.tradeId,
+    price: trade.price,
+    quantity: trade.quantity,
+  }));
   return {
     orderId,
     clientOrderId,

@@ -85,11 +85,34 @@ export interface Cancellation {
   readonly cancelledQuantity: number;
 }
 
+/** A trade together with the resting order it was made against. */
+export interface Execution {
+  readonly trade: Trade;
+  readonly makerOrderId: number;
+}
+
 export type Outcome =
   | { readonly type: 'accountCreated'; readonly account: AccountView }
-  | { readonly type: 'orderPlaced'; readonly placement: Placement }
+  | {
+      readonly type: 'orderPlaced';
+      readonly placement: Placement;
+      /** One for each fill of the placement, in the same order. */
+      readonly executions: readonly Execution[];
+    }
   | { readonly type: 'orderCancelled'; readonly cancellation: Cancellation }
   | { readonly type: 'rejected'; readonly rejection: Rejection };
+
+/** Current state of an accepted order, open or closed. */
+export interface OrderView {
+  readonly orderId: number;
+  readonly accountId: number;
+  readonly clientOrderId: string;
+  readonly side: Side;
+  readonly price: number | null;
+  readonly quantity: number;
+  /** Zero once the order is filled or cancelled. */
+  readonly remainingQuantity: number;
+}
 
 export interface OpenOrder {
   readonly orderId: number;

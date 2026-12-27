@@ -1,17 +1,9 @@
 import { CLIENT_ORDER_ID_PATTERN, MAX_PRICE, MAX_QUANTITY } from '@tickforge/exchange';
-import type { OrderType, Side } from '@tickforge/exchange';
+import { CANDLE_INTERVALS } from '@tickforge/protocol';
 
-export const MAX_BOOK_LEVELS = 100;
+export const MAX_CANDLES_PER_PAGE = 1_000;
 export const MAX_TRADES = 1_000;
 export const MAX_ORDERS_PER_PAGE = 1_000;
-
-export interface PlaceOrderBody {
-  readonly clientOrderId: string;
-  readonly type: OrderType;
-  readonly side: Side;
-  readonly price?: number;
-  readonly quantity: number;
-}
 
 export const placeOrderSchema = {
   body: {
@@ -45,4 +37,16 @@ export const cancelOrderSchema = {
 export const openOrdersSchema = query('limit', 'after');
 export const bookSchema = query('levels');
 export const tradesSchema = query('limit');
+export const candlesSchema = {
+  querystring: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['interval'],
+    properties: {
+      interval: { enum: Object.keys(CANDLE_INTERVALS) },
+      limit: integerText,
+      before: integerText,
+    },
+  },
+};
 export const noQuerySchema = query();

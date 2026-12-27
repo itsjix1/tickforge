@@ -16,10 +16,26 @@ const MAX_BACKOFF_MS = 5_000;
 
 export type SequencerStatus = 'running' | 'recovering' | 'stopping' | 'stopped' | 'failed';
 
+export interface AppliedCommand {
+  readonly entry: LogEntry;
+  readonly outcome: Outcome;
+}
+
+/** Follows the state. Every method is called synchronously and in order. */
+export interface StateListener {
+  /** The state was rebuilt from the log and is complete. */
+  onReady(state: ServerState): void;
+  /** A batch was committed and applied. `committedAt` is a `performance.now()`. */
+  onApplied(commands: readonly AppliedCommand[], committedAt: number): void;
+  /** The state is no longer valid. `onReady` follows if it can be rebuilt. */
+  onLost(): void;
+}
+
 export interface SequencerOptions extends CommandLogOptions {
   readonly maxQueue: number;
   /** Called when the state cannot be rebuilt and the process should exit. */
   readonly onFatal: (error: unknown) => void;
+  readonly listener?: StateListener;
 }
 
 export interface SubmitResult {
@@ -99,6 +115,11 @@ export class Sequencer {
     }
   }
 
+  /** Resolves when no accepted command is waiting any more. */
+  async drained(): Promise<void> {
+    await this.#draining;
+  }
+
   async close(): Promise<void> {
     this.stopAccepting();
     await this.#recovery;
@@ -158,12 +179,17 @@ export class Sequencer {
       }
     }
 
+    const committedAt = performance.now();
+    const applied: AppliedCommand[] = [];
+
     try {
       for (const { submission, entry } of planned) {
         if (entry === null) {
           answerRepeat(submission, state);
         } else {
-          submission.resolve({ outcome: state.apply(entry), replayed: false });
+          const outcome = state.apply(entry);
+          applied.push({ entry, outcome });
+          submission.resolve({ outcome, replayed: false });
         }
       }
     } catch (error) {
@@ -172,6 +198,23 @@ export class Sequencer {
         submission.reject(outcomeUnknown());
       }
       this.#fail(error);
+      return;
+    }
+    // After a loss of the log, the listener is already waiting for new state.
+    if (applied.length > 0 && this.#log === log) {
+      this.#notify(applied, committedAt, state);
+    }
+  }
+
+  /** A failing listener must not affect commands, so it starts over instead. */
+  #notify(applied: readonly AppliedCommand[], committedAt: number, state: ServerState): void {
+    const { listener, logger } = this.#options;
+    try {
+      listener?.onApplied(applied, committedAt);
+    } catch (error) {
+      logger.error({ err: error }, 'Publishing failed');
+      listener?.onLost();
+      listener?.onReady(state);
     }
   }
 
@@ -182,6 +225,7 @@ export class Sequencer {
     this.#log = null;
     log.abandon();
     this.#refuseQueue();
+    this.#options.listener?.onLost();
     this.#options.logger.error({ err: error }, 'Lost the command log');
     if (this.#status === 'running') {
       this.#status = 'recovering';
@@ -228,6 +272,7 @@ export class Sequencer {
     if (this.#status === 'recovering') {
       this.#status = 'running';
     }
+    this.#options.listener?.onReady(state);
     log.onLoss((error) => {
       this.#handleLogFailure(log, error);
     });
@@ -242,6 +287,7 @@ export class Sequencer {
     this.#log?.abandon();
     this.#log = null;
     this.#refuseQueue();
+    this.#options.listener?.onLost();
     this.#options.onFatal(error);
   }
 
@@ -262,7 +308,7 @@ function answerRepeat({ command, resolve, reject }: Submission, state: ServerSta
     // The first order of this batch was refused without being remembered.
     reject(unavailable());
   } else if (isSameOrder(command, placement)) {
-    resolve({ outcome: { type: 'orderPlaced', placement }, replayed: true });
+    resolve({ outcome: { type: 'orderPlaced', placement, executions: [] }, replayed: true });
   } else {
     reject(clientOrderIdConflict());
   }

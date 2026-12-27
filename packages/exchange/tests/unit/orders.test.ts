@@ -87,6 +87,35 @@ describe('settlement', () => {
   });
 });
 
+it('reports each trade with its resting order and the state of every order', () => {
+  const session = new Session();
+  const maker = session.open(0, 10);
+  const taker = session.open(1_000, 0);
+  const first = session.place(maker, 'limit', 'sell', 10, 3, 'first').orderId;
+  const second = session.place(maker, 'limit', 'sell', 11, 3, 'second').orderId;
+
+  const outcome = session.apply(placeOrder(taker, 'buy', 'limit', 'buy', 11, 4));
+
+  expect(outcome).toMatchObject({
+    executions: [
+      { makerOrderId: first, trade: { tradeId: 1, price: 10, quantity: 3, takerSide: 'buy' } },
+      { makerOrderId: second, trade: { tradeId: 2, price: 11, quantity: 1, takerSide: 'buy' } },
+    ],
+  });
+  expect(session.exchange.lastTradeId).toBe(2);
+  expect(session.exchange.order(first)?.remainingQuantity).toBe(0);
+  expect(session.exchange.order(second)).toEqual({
+    orderId: second,
+    accountId: maker,
+    clientOrderId: 'second',
+    side: 'sell',
+    price: 11,
+    quantity: 3,
+    remainingQuantity: 2,
+  });
+  expect(session.exchange.order(999)).toBeNull();
+});
+
 describe('market buys', () => {
   const setup = (cash: number) => {
     const session = new Session();

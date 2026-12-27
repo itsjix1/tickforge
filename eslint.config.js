@@ -22,7 +22,11 @@ export default defineConfig(
     },
   },
   {
-    files: ['packages/engine/src/**/*.ts', 'packages/exchange/src/**/*.ts'],
+    files: [
+      'packages/engine/src/**/*.ts',
+      'packages/exchange/src/**/*.ts',
+      'packages/protocol/src/**/*.ts',
+    ],
     rules: {
       'no-restricted-globals': [
         'error',

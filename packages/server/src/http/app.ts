@@ -1,5 +1,19 @@
 import type { Socket } from 'node:net';
 import type { Outcome, Rejection, RejectionCode } from '@tickforge/exchange';
+import {
+  MAX_BOOK_LEVELS,
+  type Account,
+  type Book,
+  type CancelResult,
+  type Candle,
+  type CandleInterval,
+  type ErrorBody,
+  type NewAccount,
+  type OpenOrder,
+  type OrderRequest,
+  type OrderResult,
+  type Trade,
+} from '@tickforge/protocol';
 import Fastify, {
   LogController,
   type FastifyError,
@@ -10,18 +24,19 @@ import Fastify, {
 import type { Config } from '../config.ts';
 import { ApiError, unavailable } from '../errors.ts';
 import type { Sequencer } from '../sequencer.ts';
+import { isStreamRequest } from '../stream/stream-server.ts';
 import { createToken, hashToken } from '../tokens.ts';
 import {
   bookSchema,
   cancelOrderSchema,
-  MAX_BOOK_LEVELS,
+  candlesSchema,
+  MAX_CANDLES_PER_PAGE,
   MAX_ORDERS_PER_PAGE,
   MAX_TRADES,
   noQuerySchema,
   openOrdersSchema,
   placeOrderSchema,
   tradesSchema,
-  type PlaceOrderBody,
 } from './schemas.ts';
 
 const BODY_LIMIT_BYTES = 4_096;
@@ -36,6 +51,8 @@ export function createApp(logLevel: string, logStream?: LogStream) {
   const app = Fastify({
     bodyLimit: BODY_LIMIT_BYTES,
     requestTimeout: REQUEST_TIMEOUT_MS,
+    // Other upgrade requests, such as h2c, are answered as plain HTTP.
+    http: { shouldUpgradeCallback: isStreamRequest },
     // While shutting down, requests get this API's own error format instead.
     return503OnClosing: false,
     logController: new LogController({ disableRequestLogging: true }),
@@ -100,7 +117,7 @@ export function registerRoutes(
   app.get<{ Querystring: { levels?: string } }>(
     '/v1/book',
     { schema: bookSchema },
-    ({ query }) => {
+    ({ query }): Book => {
       const levels = parseLimit('levels', query.levels, 20, MAX_BOOK_LEVELS);
       return sequencer.state.exchange.depth(levels);
     },
@@ -109,9 +126,22 @@ export function registerRoutes(
   app.get<{ Querystring: { limit?: string } }>(
     '/v1/trades',
     { schema: tradesSchema },
-    ({ query }) => {
+    ({ query }): { trades: Trade[] } => {
       const limit = parseLimit('limit', query.limit, 50, MAX_TRADES);
       return { trades: sequencer.state.exchange.recentTrades(limit) };
+    },
+  );
+
+  app.get<{ Querystring: { interval: CandleInterval; limit?: string; before?: string } }>(
+    '/v1/candles',
+    { schema: candlesSchema },
+    ({ query }): { interval: CandleInterval; candles: Candle[] } => {
+      const { interval, limit, before } = query;
+      const candles = sequencer.state.candles[interval].latest(
+        parseLimit('limit', limit, 100, MAX_CANDLES_PER_PAGE),
+        before === undefined ? undefined : Number(before),
+      );
+      return { interval, candles };
     },
   );
 
@@ -126,10 +156,8 @@ export function registerRoutes(
     if (outcome.type !== 'accountCreated') {
       throw refusal(outcome);
     }
-    return reply
-      .code(201)
-      .header('cache-control', 'no-store')
-      .send({ ...outcome.account, token });
+    const account: NewAccount = { ...outcome.account, token };
+    return reply.code(201).header('cache-control', 'no-store').send(account);
   });
 
   /** Runs before the body is parsed, so strangers cannot probe validation. */
@@ -155,7 +183,7 @@ export function registerRoutes(
   app.get(
     '/v1/account',
     { schema: noQuerySchema, onRequest: authenticate },
-    (request) => {
+    (request): Account => {
       const account = sequencer.state.exchange.account(accountIdOf(request));
       if (account === null) {
         throw unavailable();
@@ -167,7 +195,7 @@ export function registerRoutes(
   app.get<{ Querystring: { limit?: string; after?: string } }>(
     '/v1/orders',
     { schema: openOrdersSchema, onRequest: authenticate },
-    (request) => {
+    (request): { orders: OpenOrder[] } => {
       const { limit, after } = request.query;
       const orders = sequencer.state.exchange.openOrders(
         accountIdOf(request),
@@ -178,7 +206,7 @@ export function registerRoutes(
     },
   );
 
-  app.post<{ Body: PlaceOrderBody }>(
+  app.post<{ Body: OrderRequest }>(
     '/v1/orders',
     { schema: placeOrderSchema, onRequest: authenticate },
     async (request, reply) => {
@@ -208,17 +236,19 @@ export function registerRoutes(
         throw refusal(outcome);
       }
       const { rejection, ...placement } = outcome.placement;
-      if (rejection !== null) {
-        throw toApiError(rejection);
+      const { status } = placement;
+      if (rejection !== null || status === 'rejected') {
+        throw rejection === null ? new Error('Rejection has no reason') : toApiError(rejection);
       }
-      return reply.code(201).send(placement);
+      const result: OrderResult = { ...placement, status };
+      return reply.code(201).send(result);
     },
   );
 
   app.delete<{ Params: { orderId: string } }>(
     '/v1/orders/:orderId',
     { schema: cancelOrderSchema, onRequest: authenticate },
-    async (request) => {
+    async (request): Promise<CancelResult> => {
       const orderId = Number(request.params.orderId);
       if (!Number.isSafeInteger(orderId)) {
         throw new ApiError(400, 'VALIDATION_ERROR', 'params/orderId is out of range');
@@ -264,7 +294,7 @@ function parseLimit(
   return value;
 }
 
-function errorBody(code: string, message: string) {
+function errorBody(code: string, message: string): ErrorBody {
   return { error: { code, message } };
 }
 

@@ -1,0 +1,122 @@
+import { STATUS_CODES, type IncomingMessage, type Server } from 'node:http';
+import type { Duplex } from 'node:stream';
+import { CloseCode, MAX_CLIENT_MESSAGE_BYTES, STREAM_PATH } from '@tickforge/protocol';
+import { WebSocketServer } from 'ws';
+import { Connection, type ConnectionOptions } from './connection.ts';
+import { MarketFeed } from './feed.ts';
+
+const SHUTDOWN_TIMEOUT_MS = 1_000;
+
+export interface StreamOptions extends ConnectionOptions {
+  readonly bookIntervalMs: number;
+  readonly maxConnections: number;
+  /** Origins of web pages that may connect. Other programs send no origin. */
+  readonly allowedOrigins: readonly string[];
+}
+
+/** True for WebSocket requests to the stream. All others stay plain HTTP. */
+export function isStreamRequest(request: IncomingMessage): boolean {
+  return (
+    request.headers.upgrade?.toLowerCase() === 'websocket' &&
+    request.url?.split('?', 1)[0] === STREAM_PATH
+  );
+}
+
+/** Accepts WebSocket connections on the HTTP server's port. */
+export class StreamServer {
+  readonly feed: MarketFeed;
+  readonly #options: StreamOptions;
+  readonly #findAccountId: (token: string) => number | null;
+  readonly #connections = new Set<Connection>();
+  readonly #heartbeat: NodeJS.Timeout;
+  readonly #sockets = new WebSocketServer({
+    noServer: true,
+    clientTracking: false,
+    maxPayload: MAX_CLIENT_MESSAGE_BYTES,
+    perMessageDeflate: false,
+  });
+  #isClosing = false;
+
+  constructor(
+    httpServer: Server,
+    options: StreamOptions,
+    findAccountId: (token: string) => number | null,
+  ) {
+    this.#options = options;
+    this.#findAccountId = findAccountId;
+    this.feed = new MarketFeed({
+      bookIntervalMs: options.bookIntervalMs,
+      onLost: () => {
+        this.#closeAll(CloseCode.RESTARTING, 'Server is rebuilding its state');
+      },
+    });
+    httpServer.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+      this.#upgrade(request, socket, head);
+    });
+    this.#heartbeat = setInterval(() => {
+      for (const connection of this.#connections) {
+        connection.heartbeat();
+      }
+    }, options.heartbeatMs);
+  }
+
+  /** Tells every client that the server is going away. */
+  async close(): Promise<void> {
+    this.#isClosing = true;
+    clearInterval(this.#heartbeat);
+    this.feed.close();
+    this.#closeAll(CloseCode.GOING_AWAY, 'Server is shutting down');
+    const deadline = performance.now() + SHUTDOWN_TIMEOUT_MS;
+    while (this.#connections.size > 0 && performance.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    for (const connection of this.#connections) {
+      connection.terminate();
+    }
+  }
+
+  #upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
+    socket.on('error', () => {
+      socket.destroy();
+    });
+    const { origin } = request.headers;
+    if (!isStreamRequest(request)) {
+      refuseUpgrade(socket, 404, 'NOT_FOUND', 'No such endpoint');
+    } else if (request.url !== STREAM_PATH) {
+      // A token in a URL would end up in logs and browser histories.
+      refuseUpgrade(socket, 400, 'VALIDATION_ERROR', 'The stream accepts no query parameters');
+    } else if (origin !== undefined && !this.#options.allowedOrigins.includes(origin)) {
+      refuseUpgrade(socket, 403, 'ORIGIN_NOT_ALLOWED', 'This origin is not allowed');
+    } else if (this.#isClosing || !this.feed.isReady) {
+      refuseUpgrade(socket, 503, 'UNAVAILABLE', 'The stream is not available');
+    } else if (this.#connections.size >= this.#options.maxConnections) {
+      refuseUpgrade(socket, 503, 'TOO_MANY_CONNECTIONS', 'The connection limit is reached');
+    } else {
+      this.#sockets.handleUpgrade(request, socket, head, (webSocket) => {
+        const connection = new Connection(
+          webSocket,
+          this.feed,
+          this.#options,
+          this.#findAccountId,
+        );
+        this.#connections.add(connection);
+        webSocket.once('close', () => this.#connections.delete(connection));
+      });
+    }
+  }
+
+  #closeAll(code: number, reason: string): void {
+    for (const connection of this.#connections) {
+      connection.close(code, reason);
+    }
+  }
+}
+
+/** Uses the error format of the HTTP API. */
+function refuseUpgrade(socket: Duplex, status: number, code: string, message: string): void {
+  const body = JSON.stringify({ error: { code, message } });
+  socket.end(
+    `HTTP/1.1 ${status} ${STATUS_CODES[status] ?? ''}\r\nConnection: close\r\n` +
+      `Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
+  );
+}
