@@ -1,5 +1,5 @@
 import { isIP } from 'node:net';
-import { parseProxies } from './client-address.ts';
+import { parseAddressHeader, parseProxies } from './client-address.ts';
 import type { LimitOptions } from './limits.ts';
 import type { SeasonOptions } from './seasons.ts';
 import type { StreamOptions } from './stream/stream-server.ts';
@@ -48,6 +48,13 @@ export function loadConfig(env: Environment): Config {
   if (!LOG_LEVELS.includes(logLevel)) {
     throw new Error(`LOG_LEVEL must be one of ${LOG_LEVELS.join(', ')}`);
   }
+  const address = {
+    trustedProxies: parseProxies(env.TRUSTED_PROXIES ?? ''),
+    header: parseAddressHeader(env.CLIENT_IP_HEADER ?? ''),
+  };
+  if (address.header !== null && address.trustedProxies.rules.length > 0) {
+    throw new Error('Set either CLIENT_IP_HEADER or TRUSTED_PROXIES, not both');
+  }
   return {
     ...parseDatabaseUrl(env.DATABASE_URL ?? ''),
     host: env.HOST ?? '127.0.0.1',
@@ -76,7 +83,7 @@ export function loadConfig(env: Environment): Config {
       newAccountsPerIp: integer('RATE_LIMIT_NEW_ACCOUNTS_PER_IP', 20, 0, 1_000_000),
       newConnectionsPerIp: integer('RATE_LIMIT_NEW_CONNECTIONS_PER_IP', 60, 0, 1_000_000),
       openConnectionsPerIp: integer('STREAM_MAX_CONNECTIONS_PER_IP', 50, 0, 100_000),
-      trustedProxies: parseProxies(env.TRUSTED_PROXIES ?? ''),
+      address,
     },
   };
 }

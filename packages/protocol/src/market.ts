@@ -55,6 +55,13 @@ export interface Account {
   readonly asset: Balance;
 }
 
+/** What the server knows about the sender of a request. Limits per address use it. */
+export interface ClientInfo {
+  readonly address: string;
+  /** `proxy` if a proxy in front of the server told the address. */
+  readonly source: 'proxy' | 'connection';
+}
+
 export interface NewAccount extends Account {
   readonly token: string;
 }

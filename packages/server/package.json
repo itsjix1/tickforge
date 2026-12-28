@@ -23,7 +23,8 @@
     "dev": "node --conditions=@tickforge/source dev/run.ts",
     "demo": "node --conditions=@tickforge/source dev/demo.ts",
     "bench": "node --conditions=@tickforge/source bench/run.ts",
-    "bench:stream": "node --conditions=@tickforge/source bench/stream.ts"
+    "bench:stream": "node --conditions=@tickforge/source bench/stream.ts",
+    "check:address": "node --conditions=@tickforge/source dev/check-client-address-cli.ts"
   },
   "dependencies": {
     "@tickforge/engine": "0.1.0",

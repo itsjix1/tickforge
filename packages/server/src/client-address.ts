@@ -20,17 +20,72 @@ export function parseProxies(text: string): BlockList {
   return proxies;
 }
 
+/** How the proxies in front of the server tell who sent a request. */
+export interface AddressOptions {
+  /** Proxies that append to `X-Forwarded-For`. */
+  readonly trustedProxies: BlockList;
+  /**
+   * Header with nothing but the address, which the proxy in front sets on every request
+   * and never takes over from the client. `null` if there is none.
+   */
+  readonly header: string | null;
+}
+
+export interface ClientAddress {
+  /** As text without a fixed form. */
+  readonly address: string;
+  /** Who says so: a proxy, or only the connection itself. */
+  readonly source: 'proxy' | 'connection';
+}
+
+/** Refuses headers that a client can write to, because proxies only append to them. */
+export function parseAddressHeader(text: string): string | null {
+  const name = text.trim().toLowerCase();
+  if (name === '') {
+    return null;
+  }
+  if (!/^[a-z\d-]+$/.test(name) || name === 'x-forwarded-for' || name === 'forwarded') {
+    throw new Error(
+      'CLIENT_IP_HEADER must name a header with a single address, such as CF-Connecting-IP',
+    );
+  }
+  return name;
+}
+
 /**
- * Address of the client that sent a request, as text without a fixed form.
+ * Address of the client that sent a request.
  *
- * Anyone can send an `X-Forwarded-For` header, so it counts only if the
- * connection comes from a trusted proxy. Every proxy adds the address it was
- * contacted from at the end. The list is therefore read from the end, and the
- * first address that is not a trusted proxy is the client. Everything before it
- * was claimed by the client itself.
+ * Anyone can send any header, so each one counts only as far as a proxy is known to
+ * write it. If the expected header is missing or is not one single address, the address
+ * of the connection counts. Clients then share the limits of the proxy, which is
+ * inconvenient, but nobody can choose an address.
  */
-export function clientAddress(request: IncomingMessage, proxies: BlockList): string {
-  let address = withoutMapping(request.socket.remoteAddress ?? '');
+export function clientAddress(request: IncomingMessage, options: AddressOptions): ClientAddress {
+  const connection = withoutMapping(request.socket.remoteAddress ?? '');
+  const { header, trustedProxies } = options;
+  if (header === null) {
+    const address = forwardedAddress(request, connection, trustedProxies);
+    return { address, source: isTrusted(connection, trustedProxies) ? 'proxy' : 'connection' };
+  }
+  // Node.js joins repeated headers with a comma, which is not an address either.
+  const value = request.headers[header];
+  const address = withoutMapping(typeof value === 'string' ? value.trim() : '');
+  return isIP(address) === 0
+    ? { address: connection, source: 'connection' }
+    : { address, source: 'proxy' };
+}
+
+/**
+ * Every proxy adds the address it was contacted from at the end of `X-Forwarded-For`.
+ * The list is therefore read from the end, and the first address that is not a trusted
+ * proxy is the client. Everything before it was claimed by the client itself.
+ */
+function forwardedAddress(
+  request: IncomingMessage,
+  connection: string,
+  proxies: BlockList,
+): string {
+  let address = connection;
   const header = request.headers['x-forwarded-for'];
   const forwarded = (Array.isArray(header) ? header.join(',') : (header ?? '')).split(',');
   while (isTrusted(address, proxies)) {
@@ -43,6 +98,10 @@ export function clientAddress(request: IncomingMessage, proxies: BlockList): str
   }
   return address;
 }
+
+/** True for connections from this computer, such as those of the bots. */
+export const isLocal = ({ socket }: IncomingMessage) =>
+  /^(127\.|::1$)/.test(withoutMapping(socket.remoteAddress ?? ''));
 
 /**
  * Key under which the uses of a client are counted. An IPv6 customer usually has

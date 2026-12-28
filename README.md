@@ -96,6 +96,7 @@ pooler in transaction mode does not support the session lock described below.
 | `RATE_LIMIT_REQUESTS_PER_ACCOUNT` | `1800` | HTTP requests with one account's token per minute |
 | `SEASON_LENGTH_MINUTES` |       `0` | Length of a season, for example `10080` for a week; `0` for no schedule |
 | `SEASON_MAX_COMMANDS` |         `0` | Commands after which a season ends; `0` for no such limit |
+| `CLIENT_IP_HEADER`    |       empty | Header in which the proxy in front sends the address of the client, such as `CF-Connecting-IP` |
 | `TRUSTED_PROXIES`     |       empty | Addresses or ranges, such as `10.0.0.0/8`, whose `X-Forwarded-For` counts |
 
 `npm run demo` gives new accounts 100,000,000 in cash, so that both sides of the
@@ -124,6 +125,7 @@ Bodies and responses are JSON. Endpoints marked with a key need the header
 | `GET /v1/seasons`           |     | The current season and the 20 latest finished ones            |
 | `GET /v1/seasons/:number`   |     | Final leaderboard of one of these finished seasons            |
 | `GET /v1/stream`            |     | WebSocket stream, see below                                   |
+| `GET /v1/client`            |     | The own address, as the limits see it                         |
 | `GET /health`               |     | 200 when commands are accepted or another instance has to stop first, otherwise 503 |
 
 ```sh
@@ -171,12 +173,18 @@ minute all 60 may come at once. Zero switches a limit off. `/health` is not limi
 - **The web interface** says in plain words what happened and when to try again.
 
 **Behind a proxy,** all connections come from the proxy, so all clients would share
-the limits of a single address. Name the proxy in `TRUSTED_PROXIES`, and make sure
-that it appends to `X-Forwarded-For`. The header is read from its end up to the first
-address that is not a trusted proxy, so nothing a client writes into it counts.
-Without `TRUSTED_PROXIES` the header is ignored, and the log says so once. Addresses
-are kept in memory for as long as a limit needs them. They are neither logged nor
-stored.
+the limits of a single address. There are two ways to tell them apart:
+
+- `CLIENT_IP_HEADER` names a header that the proxy sets on every request and never takes
+  over from a client. If it is missing or repeated, the address of the connection counts.
+- `TRUSTED_PROXIES` names proxies that append to `X-Forwarded-For`. The header is read
+  from its end up to the first address that is not a trusted proxy, so nothing a client
+  writes into it counts.
+
+Without either, such headers are ignored, and the log says so once.
+`npm run check:address -- https://your-service.example` sends forged headers to a running
+server and reports whether one of them works. Addresses are kept in memory for as long as
+a limit needs them. They are neither logged nor stored.
 
 ### Profiles and leaderboard
 

@@ -1,6 +1,11 @@
 import type { IncomingMessage } from 'node:http';
-import type { BlockList } from 'node:net';
-import { clientAddress, limitKey } from './client-address.ts';
+import {
+  clientAddress,
+  isLocal,
+  limitKey,
+  type AddressOptions,
+  type ClientAddress,
+} from './client-address.ts';
 import { ApiError } from './errors.ts';
 import { RateLimiter } from './rate-limiter.ts';
 
@@ -17,7 +22,7 @@ export interface LimitOptions {
   readonly newAccountsPerIp: number;
   readonly newConnectionsPerIp: number;
   readonly openConnectionsPerIp: number;
-  readonly trustedProxies: BlockList;
+  readonly address: AddressOptions;
 }
 
 /**
@@ -40,9 +45,21 @@ export class ClientLimits {
     this.#newConnections = new RateLimiter(options.newConnectionsPerIp, MINUTE_MS);
   }
 
-  /** True if every connection counts as the client itself. */
-  get ignoresProxies(): boolean {
-    return this.#options.trustedProxies.rules.length === 0;
+  /** What a request reveals about a wrong setting for proxies, or `null`. */
+  findProxyProblem(request: IncomingMessage): string | null {
+    const { header, trustedProxies } = this.#options.address;
+    if (header !== null) {
+      return isLocal(request) || this.addressOf(request).source === 'proxy'
+        ? null
+        : 'A request came without the address in CLIENT_IP_HEADER, so it shares its limits';
+    }
+    return trustedProxies.rules.length === 0 && 'x-forwarded-for' in request.headers
+      ? 'Ignored X-Forwarded-For. Behind a proxy, TRUSTED_PROXIES or CLIENT_IP_HEADER must be set'
+      : null;
+  }
+
+  addressOf(request: IncomingMessage): ClientAddress {
+    return clientAddress(request, this.#options.address);
   }
 
   countRequest(request: IncomingMessage): void {
@@ -91,7 +108,7 @@ export class ClientLimits {
   }
 
   #keyOf(request: IncomingMessage): string {
-    return limitKey(clientAddress(request, this.#options.trustedProxies));
+    return limitKey(this.addressOf(request).address);
   }
 }
 

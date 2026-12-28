@@ -1,12 +1,53 @@
 import type { IncomingMessage } from 'node:http';
+import type { BlockList } from 'node:net';
 import { describe, expect, it } from 'vitest';
-import { clientAddress, limitKey, parseProxies } from '../../src/client-address.ts';
+import {
+  clientAddress as find,
+  limitKey,
+  parseAddressHeader,
+  parseProxies,
+} from '../../src/client-address.ts';
 
 const from = (remoteAddress: string, forwarded?: string) =>
   ({
     socket: { remoteAddress },
     headers: forwarded === undefined ? {} : { 'x-forwarded-for': forwarded },
   }) as unknown as IncomingMessage;
+
+const clientAddress = (request: IncomingMessage, trustedProxies: BlockList) =>
+  find(request, { trustedProxies, header: null }).address;
+
+describe('clientAddress with a header of the proxy', () => {
+  const options = { trustedProxies: parseProxies(''), header: 'cf-connecting-ip' };
+  const request = (headers: Record<string, string>, remoteAddress = '10.0.0.1') =>
+    ({ socket: { remoteAddress }, headers }) as unknown as IncomingMessage;
+
+  it.each(['198.51.100.7', ' 198.51.100.7 ', '::ffff:198.51.100.7'])('believes %j', (value) => {
+    expect(find(request({ 'cf-connecting-ip': value }), options)).toEqual({
+      address: '198.51.100.7',
+      source: 'proxy',
+    });
+  });
+
+  it.each([
+    {},
+    { 'cf-connecting-ip': '' },
+    { 'cf-connecting-ip': 'unknown' },
+    // The client sent one as well, and the proxy did not remove it.
+    { 'cf-connecting-ip': '1.1.1.1, 198.51.100.7' },
+    { 'x-forwarded-for': '1.1.1.1', 'true-client-ip': '1.1.1.1' },
+  ])('uses the connection for %j', (headers) => {
+    expect(find(request(headers), options)).toEqual({ address: '10.0.0.1', source: 'connection' });
+  });
+
+  it('refuses headers to which proxies append', () => {
+    expect(parseAddressHeader('')).toBeNull();
+    expect(parseAddressHeader('CF-Connecting-IP')).toBe('cf-connecting-ip');
+    for (const name of ['X-Forwarded-For', 'forwarded', 'a, b', 'x:y']) {
+      expect(() => parseAddressHeader(name)).toThrow('CLIENT_IP_HEADER');
+    }
+  });
+});
 
 describe('clientAddress', () => {
   it('never believes the header without a trusted proxy', () => {

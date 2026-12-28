@@ -32,6 +32,7 @@
     "bench": "npm run bench -w @tickforge/engine",
     "bench:server": "npm run bench -w @tickforge/server",
     "bench:stream": "npm run bench:stream -w @tickforge/server",
+    "check:address": "npm run check:address -w @tickforge/server --silent --",
     "check": "npm run lint && npm run typecheck && npm run test && npm run test:e2e",
     "start:server": "npm run start -w @tickforge/server"
   },

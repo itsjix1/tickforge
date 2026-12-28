@@ -9,6 +9,7 @@ import {
   type CancelResult,
   type Candle,
   type CandleInterval,
+  type ClientInfo,
   type FinishedSeason,
   type ErrorBody,
   type Leaderboard,
@@ -123,14 +124,22 @@ export function registerRoutes(
   let hasWarned = false;
   // Health checks must not fail because somebody else uses the same address.
   app.addHook('onRequest', (request, _reply, done) => {
-    if (!hasWarned && limits.ignoresProxies && 'x-forwarded-for' in request.headers) {
-      hasWarned = true;
-      app.log.warn('Ignored X-Forwarded-For. Behind a proxy, TRUSTED_PROXIES must be set');
-    }
     if (request.routeOptions.url !== HEALTH_PATH) {
+      const problem = hasWarned ? null : limits.findProxyProblem(request.raw);
+      if (problem !== null) {
+        hasWarned = true;
+        app.log.warn(problem);
+      }
       limits.countRequest(request.raw);
     }
     done();
+  });
+
+  // Tells callers only their own address. With it, anyone who runs this server can
+  // check that a proxy does not let clients choose one.
+  app.get('/v1/client', { schema: noQuerySchema }, (request, reply): ClientInfo => {
+    void reply.header('cache-control', 'no-store');
+    return limits.addressOf(request.raw);
   });
 
   app.get(HEALTH_PATH, (_request, reply) => {
