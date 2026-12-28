@@ -1,8 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
+import { build } from 'vite';
 
-/** Runs PostgreSQL, the server and the bots until Ctrl+C. */
+/** Builds the web interface, then runs PostgreSQL, the server and the bots until Ctrl+C. */
 const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 
 /** Cash and asset are worth about the same at the bots' average price. */
@@ -76,11 +77,19 @@ process.on('message', (message) => {
   }
 });
 
-start('./run.ts', ['demo'], {}).once('message', (message: { readonly url: string }) => {
-  if (!isStopping) {
-    start('../../bots/src/main.ts', [], { TICKFORGE_URL: message.url });
-    const suffix = message.url === 'http://127.0.0.1:3000' ? '' : ` ${message.url}`;
-    console.log(`To see the market, run in a second terminal: npm run watch:market${suffix}`);
-    console.log('The bots trade only while somebody is watching.');
+async function run(): Promise<void> {
+  console.log('Building the web interface');
+  await build({ configFile: path('../../web/vite.config.ts'), logLevel: 'warn' });
+  if (isStopping) {
+    return;
   }
-});
+  start('./run.ts', ['demo'], {}).once('message', (message: { readonly url: string }) => {
+    if (!isStopping) {
+      start('../../bots/src/main.ts', [], { TICKFORGE_URL: message.url });
+      console.log(`\nOpen the practice market in a browser: ${message.url}\n`);
+      console.log('The bots trade only while somebody is watching. Press Ctrl+C to stop.');
+    }
+  });
+}
+
+await run();
