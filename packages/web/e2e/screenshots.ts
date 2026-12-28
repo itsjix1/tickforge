@@ -92,7 +92,7 @@ test('screenshots', async ({ browser, market }) => {
   await market.stop();
   await writeHistory(market, 240);
   await market.start({ SEASON_LENGTH_MINUTES: '10080' });
-  const stopBots = await startBots(market.url);
+  const stopBots = startBots(market.url);
   try {
     // Gives the bots somebody to trade for before the first picture.
     const watcher = await browser.newPage();

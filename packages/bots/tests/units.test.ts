@@ -1,12 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import * as fc from 'fast-check';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { botToken } from '../src/bot-token.ts';
 import { loadConfig } from '../src/config.ts';
 import { FairPrice } from '../src/fair-price.ts';
 import { seededRandom } from '../src/random.ts';
 import { RateLimiter } from '../src/rate-limiter.ts';
-import { TokenStore } from '../src/token-store.ts';
 
 const never = new AbortController().signal;
 
@@ -88,29 +86,30 @@ describe('FairPrice', () => {
   });
 });
 
-it('keeps tokens per server in a file and does not quote a damaged one', () => {
-  const root = join(import.meta.dirname, '../../../.data');
-  mkdirSync(root, { recursive: true });
-  const directory = mkdtempSync(join(root, 'test-tokens-'));
-  onTestFinished(() => {
-    rmSync(directory, { recursive: true });
-  });
-  const file = join(directory, 'nested/tokens.json');
-  const store = new TokenStore(file, 'http://a');
-  expect(store.get('maker-1')).toBeNull();
-  store.set('maker-1', 'secret');
-  new TokenStore(file, 'http://b').set('maker-1', 'other');
-  expect(new TokenStore(file, 'http://a').get('maker-1')).toBe('secret');
-  expect(new TokenStore(file, 'http://b').get('maker-1')).toBe('other');
+const SECRET = 'not-a-real-secret-only-for-tests-0123456789';
 
-  writeFileSync(file, readFileSync(file, 'utf8').slice(0, -10));
-  expect(() => new TokenStore(file, 'http://a')).toThrow(/is not valid JSON$/);
+describe('botToken', () => {
+  it('is always the same for a secret and a name, and different otherwise', () => {
+    const token = botToken(SECRET, 'maker-1');
+    // Fixed, because another result would cost every bot its account.
+    expect(token).toBe('tf_npKOU6WurHGmCdO1eTbXnzR2FBgiyrNKzthn2WGX72A');
+    expect(botToken(SECRET, 'maker-2')).not.toBe(token);
+    expect(botToken(`${SECRET}x`, 'maker-1')).not.toBe(token);
+    expect(token).toMatch(/^tf_[\w-]{43}$/);
+  });
+
+  it('needs a secret that nobody can guess, and does not repeat a bad one', () => {
+    for (const secret of [undefined, '', 'hunter2-hunter2']) {
+      expect(() => loadConfig({ BOT_SECRET: secret })).toThrow('BOT_SECRET');
+      expect(() => loadConfig({ BOT_SECRET: secret })).not.toThrow('hunter2');
+    }
+  });
 });
 
 it('has a rate cap that cannot be switched off', () => {
-  expect(loadConfig({})).toMatchObject({ maxCommandsPerSecond: 20, baseUrl: 'http://127.0.0.1:3000' });
+  expect(loadConfig({ BOT_SECRET: SECRET })).toMatchObject({ maxCommandsPerSecond: 20, baseUrl: 'http://127.0.0.1:3000' });
   for (const value of ['0', '201', '-1', '1.5', 'NaN', 'Infinity', 'none']) {
-    expect(() => loadConfig({ BOT_MAX_COMMANDS_PER_SECOND: value })).toThrow(/BOT_MAX_COMMANDS/);
+    expect(() => loadConfig({ BOT_SECRET: SECRET, BOT_MAX_COMMANDS_PER_SECOND: value })).toThrow(/BOT_MAX_COMMANDS/);
   }
   expect(() => loadConfig({ TICKFORGE_URL: 'localhost' })).toThrow('TICKFORGE_URL');
 });

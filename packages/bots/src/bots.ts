@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { EventEmitter, once, setMaxListeners } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { ApiError, StreamClient } from '@tickforge/client';
+import { botToken } from './bot-token.ts';
 import type { BotConfig } from './config.ts';
 import { FairPrice, STEP_MS } from './fair-price.ts';
 import { seededRandom } from './random.ts';
@@ -10,7 +11,6 @@ import { marketMaker } from './strategies/market-maker.ts';
 import { randomTrader } from './strategies/random-trader.ts';
 import type { MarketView, Strategy } from './strategies/strategy.ts';
 import { trendFollower } from './strategies/trend-follower.ts';
-import { TokenStore } from './token-store.ts';
 import { isTemporary, retryDelay, Trader } from './trader.ts';
 
 const KEPT_PRICES = 200;
@@ -67,7 +67,6 @@ export class Bots {
 
     const shared = {
       baseUrl: config.baseUrl,
-      tokens: new TokenStore(config.tokenFile, config.baseUrl),
       limiter: new RateLimiter(config.maxCommandsPerSecond),
       runId: `${Date.now().toString(36)}${randomBytes(3).toString('hex')}`,
       stopping: this.#stopping.signal,
@@ -79,7 +78,9 @@ export class Bots {
       for (let number = 1; number <= config[count]; number += 1) {
         // Own random numbers make a bot independent of the others' timing.
         const random = seededRandom(config.seed + 1_000 * (this.#traders.length + 1));
-        const trader = new Trader({ ...shared, name: `${name}-${number}`, strategy, random });
+        const botName = `${name}-${number}`;
+        const token = botToken(config.secret, botName);
+        const trader = new Trader({ ...shared, name: botName, token, strategy, random });
         this.#traders.push({ trader, pauseMs });
       }
     }

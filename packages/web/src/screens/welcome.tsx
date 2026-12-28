@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ApiError, HttpClient } from '@tickforge/client';
+import { ApiError, createToken, HttpClient, NetworkError } from '@tickforge/client';
 import { LogoIcon } from '../components/icons.tsx';
 import { BestPrices, LastPrice } from '../components/market-header.tsx';
 import { OrderBookCard } from '../components/order-book.tsx';
@@ -17,16 +17,20 @@ const ignore = () => undefined;
 const WAKING_LIMIT_MS = 120_000;
 const WAKING_RETRY_MS = 2_000;
 
-/** Refused without being executed, so asking again cannot open a second account. */
+/** The server is not ready, or a proxy shows a page of its own in the meantime. */
 const isWaking = (failure: unknown) =>
-  failure instanceof ApiError && failure.code === 'UNAVAILABLE';
+  failure instanceof ApiError
+    ? failure.code === 'UNAVAILABLE' || failure.code === 'OUTCOME_UNKNOWN'
+    : failure instanceof NetworkError && failure.cause instanceof SyntaxError;
 
-async function openAccount(onWaking: () => void): Promise<string> {
-  const http = new HttpClient({ baseUrl: location.origin });
+/** Repeating it with the same token cannot open a second account. */
+async function openAccount(token: string, onWaking: () => void): Promise<void> {
+  const http = new HttpClient({ baseUrl: location.origin, token });
   const deadline = Date.now() + WAKING_LIMIT_MS;
   for (;;) {
     try {
-      return (await http.createAccount()).token;
+      await http.createAccount();
+      return;
     } catch (failure) {
       if (!isWaking(failure) || Date.now() > deadline) {
         throw failure;
@@ -93,16 +97,16 @@ export function WelcomeScreen({
   const [isOpening, setIsOpening] = useState(false);
   const [isMarketWaking, setIsMarketWaking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [token] = useState(createToken);
 
   const start = async () => {
     setIsOpening(true);
     setError(null);
     try {
-      onStart(
-        await openAccount(() => {
-          setIsMarketWaking(true);
-        }),
-      );
+      await openAccount(token, () => {
+        setIsMarketWaking(true);
+      });
+      onStart(token);
     } catch (failure) {
       setError(describeFailure(failure, text));
       setIsOpening(false);

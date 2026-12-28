@@ -1,15 +1,14 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { Bots, loadConfig } from '@tickforge/bots';
+import { Bots, botToken, loadConfig } from '@tickforge/bots';
+import type { Seasons } from '@tickforge/protocol';
 import { expect, it, onTestFinished } from 'vitest';
 import { findFreePort } from '../../dev/postgres.ts';
 import { call, waitUntil } from '../support/client.ts';
 import { createDatabase, readLog, replayLog } from '../support/database.ts';
-import { DEFAULT_LIMITS, startTestServer } from '../support/server.ts';
+import { DEFAULT_LIMITS, launchTestServer, startTestServer } from '../support/server.ts';
 import { StreamProbe } from '../support/stream.ts';
 
 /** With the default limits, which the bots must be able to live with. */
@@ -22,13 +21,7 @@ const SERVER = {
 const BOTS = { BOT_ACTIVITY: '20', BOT_MAX_COMMANDS_PER_SECOND: '100', BOT_IDLE_AFTER_MS: '300' };
 const BOT_COUNT = 7;
 
-function tokenFile(): string {
-  const directory = mkdtempSync(fileURLToPath(new URL('../../../../.data/test-bots-', import.meta.url)));
-  onTestFinished(() => {
-    rmSync(directory, { recursive: true });
-  });
-  return join(directory, 'tokens.json');
-}
+const SECRET = 'not-a-real-secret-only-for-tests-0123456789';
 
 interface StartedBots {
   readonly bots: Bots;
@@ -37,10 +30,10 @@ interface StartedBots {
   readonly commands: number[];
 }
 
-function startBots(url: string, file: string, env: Record<string, string> = {}): StartedBots {
+function startBots(url: string, env: Record<string, string> = {}): StartedBots {
   const log: string[] = [];
   const commands: number[] = [];
-  const config = loadConfig({ TICKFORGE_URL: url, BOT_TOKEN_FILE: file, ...BOTS, ...env });
+  const config = loadConfig({ TICKFORGE_URL: url, BOT_SECRET: SECRET, ...BOTS, ...env });
   const bots = new Bots(config, {
     log: (message) => log.push(message),
     fetch: (input, init) => {
@@ -86,7 +79,7 @@ it('trades only while somebody watches, within all balances', async () => {
   const databaseUrl = await createDatabase();
   const { url } = await startTestServer(databaseUrl, SERVER);
   const counter = await (await StreamProbe.open(url)).subscribe({ channel: 'viewers' });
-  const { bots, log } = startBots(url, tokenFile());
+  const { bots, log } = startBots(url);
   const logLength = async () => (await readLog(databaseUrl)).length;
 
   // The bots are connected, but neither they nor the counter are viewers.
@@ -126,7 +119,7 @@ it('asks for no more than the accounts can pay for', async () => {
   const databaseUrl = await createDatabase();
   // Rich in the asset but short of cash, so that most buy orders are too large.
   const { url } = await startTestServer(databaseUrl, { ...SERVER, DEMO_CASH: '500000' });
-  const { bots, log } = startBots(url, tokenFile());
+  const { bots, log } = startBots(url);
   await watch(url);
   await waitUntil('the bots have bought', async () => {
     const { results } = await replayLog(databaseUrl);
@@ -143,7 +136,7 @@ it('asks for no more than the accounts can pay for', async () => {
 it('never exceeds the global rate cap, not even when cancelling', async () => {
   const databaseUrl = await createDatabase();
   const { url } = await startTestServer(databaseUrl, SERVER);
-  const { bots, commands } = startBots(url, tokenFile(), {
+  const { bots, commands } = startBots(url, {
     BOT_ACTIVITY: '100',
     BOT_MAX_COMMANDS_PER_SECOND: '15',
   });
@@ -163,11 +156,10 @@ it('never exceeds the global rate cap, not even when cancelling', async () => {
 
 it('keeps its accounts over restarts of the server and of the bots', async () => {
   const databaseUrl = await createDatabase();
-  const file = tokenFile();
   const env = { ...SERVER, PORT: String(await findFreePort()) };
   const first = await startTestServer(databaseUrl, env);
   const { url } = first;
-  const { bots, log } = startBots(url, file, { BOT_IDLE_AFTER_MS: '5000' });
+  const { bots, log } = startBots(url, { BOT_IDLE_AFTER_MS: '5000' });
   await watch(url);
   const lastTrade = async () => (await replayLog(databaseUrl)).state.exchange.lastTradeId;
   await waitUntil('there are trades', async () => (await lastTrade()) > 5);
@@ -182,7 +174,7 @@ it('keeps its accounts over restarts of the server and of the bots', async () =>
   expect(await bookOf(url)).toEqual(EMPTY);
   expect(log.filter((line) => /refused|error/i.test(line))).toEqual([]);
 
-  const again = startBots(url, file);
+  const again = startBots(url);
   const continued = await lastTrade();
   await waitUntil('new bots trade', async () => (await lastTrade()) > continued + 5);
   await again.bots.stop();
@@ -193,7 +185,7 @@ it('keeps its accounts over restarts of the server and of the bots', async () =>
   // A new, empty server at the same address does not know the tokens.
   const emptyDatabase = await createDatabase();
   await startTestServer(emptyDatabase, env);
-  startBots(url, file);
+  startBots(url);
   await watch(url);
   await waitUntil('new accounts are opened', async () => {
     const entries = await readLog(emptyDatabase);
@@ -204,11 +196,10 @@ it('keeps its accounts over restarts of the server and of the bots', async () =>
 it('labels its accounts as bots, also those opened before the label existed', async () => {
   const databaseUrl = await createDatabase();
   const { url } = await startTestServer(databaseUrl, SERVER);
-  const file = tokenFile();
-  const { token } = (await call(url, 'POST', '/v1/accounts')).body as { token: string };
-  writeFileSync(file, JSON.stringify({ [url]: { 'maker-1': token } }));
+  const token = botToken(SECRET, 'maker-1');
+  expect((await call(url, 'POST', '/v1/accounts', { token })).status).toBe(201);
 
-  const { bots } = startBots(url, file);
+  const { bots } = startBots(url);
   await watch(url);
   const declared = async () =>
     (await readLog(databaseUrl)).flatMap(({ command }) =>
@@ -225,7 +216,6 @@ it('labels its accounts as bots, also those opened before the label existed', as
 it('cancels orders left by a crash and stops cleanly as a process', async () => {
   const databaseUrl = await createDatabase();
   const { url } = await startTestServer(databaseUrl, SERVER);
-  const file = tokenFile();
   const launch = () => {
     const child = spawn(
       process.execPath,
@@ -234,7 +224,7 @@ it('cancels orders left by a crash and stops cleanly as a process', async () => 
         fileURLToPath(new URL('../../../bots/src/main.ts', import.meta.url)),
       ],
       {
-        env: { ...process.env, ...BOTS, TICKFORGE_URL: url, BOT_TOKEN_FILE: file },
+        env: { ...process.env, ...BOTS, TICKFORGE_URL: url, BOT_SECRET: SECRET },
         stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       },
     );
@@ -264,12 +254,37 @@ it('cancels orders left by a crash and stops cleanly as a process', async () => 
   expect(await next.exited).toEqual([0, null]);
   expect(await bookOf(url)).toEqual(EMPTY);
 
-  const tokens = JSON.parse(readFileSync(file, 'utf8')) as Record<string, Record<string, string>>;
-  const values = Object.values(tokens[url] ?? {});
-  expect(values).toHaveLength(BOT_COUNT);
-  for (const token of values) {
-    expect(crashed.output() + next.output()).not.toContain(token);
+  const output = crashed.output() + next.output();
+  expect(output).toContain('maker-1 opened account');
+  expect(output).not.toContain(SECRET);
+  expect(output).not.toContain('tf_');
+});
+
+it('opens no second account, however often and wherever the bots start', async () => {
+  const databaseUrl = await createDatabase();
+  const env = { ...SERVER, SEASON_MAX_COMMANDS: '60' };
+  let server = await launchTestServer(databaseUrl, env);
+  const accounts = async () => {
+    const { results } = await replayLog(databaseUrl);
+    return results.filter(({ outcome }) => outcome.type === 'accountCreated').length;
+  };
+  for (let round = 0; round < 8; round += 1) {
+    const viewer = await watch(server.url);
+    // Two at the same time, as while a new version replaces the old one.
+    const both = [startBots(server.url), startBots(server.url)];
+    // The first rounds end while accounts are being opened.
+    await sleep(round < 4 ? 20 + 30 * round : 600);
+    await Promise.all(both.map(({ bots }) => bots.stop()));
+    viewer.socket.close();
+    if (round % 3 === 2) {
+      await server.close();
+      server = await launchTestServer(databaseUrl, env);
+    }
   }
+  const seasons = (await call(server.url, 'GET', '/v1/seasons')).body as Seasons;
+  await server.close();
+  expect(await accounts()).toBe(BOT_COUNT);
+  expect(seasons.current.number).toBeGreaterThan(1);
 });
 
 it('slows down when the server asks for it, without losing an order', async () => {
@@ -279,7 +294,7 @@ it('slows down when the server asks for it, without losing an order', async () =
     RATE_LIMIT_REQUESTS_PER_IP: '600',
     RATE_LIMIT_REQUESTS_PER_ACCOUNT: '200',
   });
-  const { bots, log, commands } = startBots(url, tokenFile());
+  const { bots, log, commands } = startBots(url);
   await watch(url);
   await sleep(12_000);
   expect(await bots.stop()).toBe(true);

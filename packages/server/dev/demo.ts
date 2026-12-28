@@ -1,5 +1,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 
@@ -11,8 +14,21 @@ const DEFAULTS = {
   DEMO_CASH: '100000000',
   DEMO_ASSET: '10000',
   LOG_LEVEL: 'warn',
-  BOT_TOKEN_FILE: path('../../../.data/demo/bot-tokens.json'),
 };
+
+/** Kept next to the data of the demo, in a gitignored directory. */
+function demoSecret(): string {
+  const file = path('../../../.data/demo/bot-secret');
+  mkdirSync(dirname(file), { recursive: true });
+  try {
+    writeFileSync(file, randomBytes(32).toString('base64url'), { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+      throw error;
+    }
+  }
+  return readFileSync(file, 'utf8');
+}
 
 let isStopping = false;
 const children: ChildProcess[] = [];
@@ -85,7 +101,10 @@ async function run(): Promise<void> {
   }
   start('./run.ts', ['demo'], {}).once('message', (message: { readonly url: string }) => {
     if (!isStopping) {
-      start('../../bots/src/main.ts', [], { TICKFORGE_URL: message.url });
+      start('../../bots/src/main.ts', [], {
+        TICKFORGE_URL: message.url,
+        BOT_SECRET: process.env.BOT_SECRET ?? demoSecret(),
+      });
       console.log(`\nOpen the practice market in a browser: ${message.url}\n`);
       console.log('The bots trade only while somebody is watching. Press Ctrl+C to stop.');
     }

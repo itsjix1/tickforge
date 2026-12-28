@@ -9,7 +9,6 @@ import {
 import type { Random } from './random.ts';
 import type { RateLimiter } from './rate-limiter.ts';
 import type { MarketView, Quote, Strategy } from './strategies/strategy.ts';
-import type { TokenStore } from './token-store.ts';
 
 const RETRY = { minBackoffMs: 200, maxBackoffMs: 5_000 };
 
@@ -18,7 +17,8 @@ export interface TraderOptions {
   readonly strategy: Strategy;
   readonly random: Random;
   readonly baseUrl: string;
-  readonly tokens: TokenStore;
+  /** Always the same for this bot, also before its account exists. */
+  readonly token: string;
   readonly limiter: RateLimiter;
   /** Makes the client order IDs of this process unique. */
   readonly runId: string;
@@ -52,21 +52,37 @@ export function retryDelay(
 /** One bot: an account, a strategy and strictly one command at a time. */
 export class Trader {
   readonly #options: TraderOptions;
-  #client: HttpClient | null = null;
+  readonly #client: HttpClient;
   #orderCount = 0;
+  #isOpen = false;
   #isDeclared = false;
 
   constructor(options: TraderOptions) {
     this.#options = options;
+    const { baseUrl, token, fetch } = options;
+    this.#client = new HttpClient({ baseUrl, token, ...(fetch !== undefined && { fetch }) });
   }
 
   /** Decides once and carries the plan out while `isActive` stays true. */
   async trade(
+    market: MarketView & { readonly season: number | null },
+    isActive: () => boolean,
+  ): Promise<void> {
+    try {
+      await this.#trade(market, isActive);
+    } catch (error) {
+      this.#forgetUnknownAccount(error);
+      throw error;
+    }
+  }
+
+  async #trade(
     { season, ...market }: MarketView & { readonly season: number | null },
     isActive: () => boolean,
   ): Promise<void> {
-    const client = await this.#openAccount();
-    await this.#declareBot(client);
+    const client = this.#client;
+    await this.#openAccount();
+    await this.#declareBot();
     const [account, openOrders] = await Promise.all([client.account(), client.openOrders()]);
     const { strategy, random } = this.#options;
     const plan = strategy({ ...market, account, openOrders, random });
@@ -91,10 +107,7 @@ export class Trader {
 
   /** Cancels every open order, also those of an earlier run. */
   async cancelAll(): Promise<void> {
-    const client = this.#existingAccount();
-    if (client === null) {
-      return;
-    }
+    const client = this.#client;
     try {
       for (;;) {
         const orders = await this.#retry(() => client.openOrders());
@@ -115,62 +128,43 @@ export class Trader {
   /** True if the server does not know the account, for example a new server. */
   #forgetUnknownAccount(error: unknown): boolean {
     if (error instanceof ApiError && error.status === 401) {
-      this.#client = null;
+      this.#isOpen = false;
       this.#isDeclared = false;
       return true;
     }
     return false;
   }
 
-  #existingAccount(): HttpClient | null {
-    const { name, tokens } = this.#options;
-    const token = tokens.get(name);
-    if (this.#client === null && token !== null) {
-      this.#client = this.#connect(token);
+  /** Finds the account of an earlier run, or opens it. */
+  async #openAccount(): Promise<void> {
+    if (this.#isOpen) {
+      return;
     }
-    return this.#client;
-  }
-
-  async #openAccount(): Promise<HttpClient> {
-    const existing = this.#existingAccount();
-    if (existing !== null) {
-      try {
-        await existing.account();
-        return existing;
-      } catch (error) {
-        if (!this.#forgetUnknownAccount(error)) {
-          throw error;
-        }
+    const { limiter, stopping, name, log } = this.#options;
+    try {
+      await this.#client.account();
+    } catch (error) {
+      if (!this.#forgetUnknownAccount(error)) {
+        throw error;
       }
+      await limiter.take(stopping);
+      // Safe to repeat after a failure, because the token stays the same.
+      const { accountId } = await this.#client.createAccount();
+      log(`${name} opened account ${accountId}`);
     }
-    const { limiter, stopping, tokens, name, log } = this.#options;
-    await limiter.take(stopping);
-    const { token, accountId } = await this.#connect().createAccount();
-    tokens.set(name, token);
-    log(`${name} opened account ${accountId}`);
-    this.#client = this.#connect(token);
-    return this.#client;
+    this.#isOpen = true;
   }
 
   /** Accounts from before this label existed are declared later. */
-  async #declareBot(client: HttpClient): Promise<void> {
+  async #declareBot(): Promise<void> {
     if (!this.#isDeclared) {
-      if ((await client.profile()).kind !== 'bot') {
+      if ((await this.#client.profile()).kind !== 'bot') {
         const { limiter, stopping } = this.#options;
         await limiter.take(stopping);
-        await client.declareBot();
+        await this.#client.declareBot();
       }
       this.#isDeclared = true;
     }
-  }
-
-  #connect(token?: string): HttpClient {
-    const { baseUrl, fetch } = this.#options;
-    return new HttpClient({
-      baseUrl,
-      ...(token !== undefined && { token }),
-      ...(fetch !== undefined && { fetch }),
-    });
   }
 
   async #place(client: HttpClient, quote: Quote, season: number | null): Promise<void> {

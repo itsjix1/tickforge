@@ -60,6 +60,10 @@ export class HttpClient {
     this.#fetch = fetch ?? ((input, init) => globalThis.fetch(input, init));
   }
 
+  /**
+   * With a token of its own, the client can send the same request again after a
+   * failure: it opens the account only once. See `createToken`.
+   */
   createAccount(): Promise<NewAccount> {
     return this.#request('POST', '/v1/accounts');
   }

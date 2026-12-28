@@ -313,6 +313,7 @@ export class Sequencer {
     const timestamp = Date.now();
     const entries: LogEntry[] = [];
     const newOrders = new Set<string>();
+    const newTokens = new Set<string>();
     const planned = batch.map((submission) => {
       const { command } = submission;
       if (command.type === 'placeOrder') {
@@ -324,6 +325,13 @@ export class Sequencer {
           return { submission, entry: null };
         }
         newOrders.add(key);
+      }
+      if (command.type === 'createAccount') {
+        const { tokenHash } = command;
+        if (newTokens.has(tokenHash) || state.findAccountId(tokenHash) !== null) {
+          return { submission, entry: null };
+        }
+        newTokens.add(tokenHash);
       }
       const sequence = state.exchange.lastSequence + entries.length + 1;
       const entry: LogEntry = { sequence, timestamp, command };
@@ -633,8 +641,18 @@ export class Sequencer {
 const isUnusable = (error: unknown) =>
   error instanceof CorruptLogError || error instanceof InvariantError;
 
-/** Answers an order whose client order ID is already taken. */
+/** Answers an order whose client order ID, or an account whose token, is already taken. */
 function answerRepeat({ command, resolve, reject }: Submission, state: ServerState): void {
+  if (command.type === 'createAccount') {
+    const accountId = state.findAccountId(command.tokenHash);
+    const account = accountId === null ? null : state.exchange.account(accountId);
+    if (account === null) {
+      reject(unavailable()); // The first one of this batch was refused.
+    } else {
+      resolve({ outcome: { type: 'accountCreated', account }, replayed: true });
+    }
+    return;
+  }
   const placement =
     command.type === 'placeOrder'
       ? state.exchange.findPlacement(command.accountId, command.clientOrderId)

@@ -1,14 +1,8 @@
-import { fileURLToPath } from 'node:url';
-
-/** Gitignored. The same file for the sources and the compiled package. */
-const DEFAULT_TOKEN_FILE = fileURLToPath(
-  new URL('../../../.data/bots/tokens.json', import.meta.url),
-);
-
 export interface BotConfig {
   /** URL of the HTTP API. */
   readonly baseUrl: string;
-  readonly tokenFile: string;
+  /** The tokens of all bots are derived from it. See `botToken`. */
+  readonly secret: string;
   readonly marketMakers: number;
   readonly randomTraders: number;
   readonly trendFollowers: number;
@@ -25,6 +19,9 @@ export interface BotConfig {
 
 /** The highest accepted cap, far below what the server can handle. */
 const HIGHEST_RATE = 200;
+
+/** 32 random bytes are 43 characters as base64, and 64 as hexadecimal digits. */
+const MIN_SECRET_LENGTH = 43;
 
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): BotConfig {
   const number = (name: string, fallback: number, min: number, max: number) => {
@@ -47,9 +44,16 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): B
   if (!/^https?:\/\//.test(url) || !URL.canParse(url)) {
     throw new Error('TICKFORGE_URL must be an http:// or https:// URL');
   }
+  const secret = env.BOT_SECRET ?? '';
+  if (secret.length < MIN_SECRET_LENGTH) {
+    throw new Error(
+      `BOT_SECRET must be a random text of at least ${MIN_SECRET_LENGTH} characters, as from: ` +
+        `node -p "crypto.randomBytes(32).toString('base64url')"`,
+    );
+  }
   return {
     baseUrl: new URL(url).origin,
-    tokenFile: env.BOT_TOKEN_FILE ?? DEFAULT_TOKEN_FILE,
+    secret,
     marketMakers: integer('BOT_MARKET_MAKERS', 2, 0, 20),
     randomTraders: integer('BOT_RANDOM_TRADERS', 4, 0, 50),
     trendFollowers: integer('BOT_TREND_FOLLOWERS', 1, 0, 20),

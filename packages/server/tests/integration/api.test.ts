@@ -9,6 +9,7 @@ import {
   orderIdOf,
   placeOrder,
   type OrderInput,
+  type TestAccount,
 } from '../support/client.ts';
 import { createDatabase, query, readLog } from '../support/database.ts';
 import { launchTestServer, startTestServer, type TestServer } from '../support/server.ts';
@@ -87,6 +88,38 @@ describe('accounts', () => {
       expect(await response.json()).toMatchObject({ error: { code: 'UNAUTHORIZED' } });
     }
   });
+});
+
+describe('an account with a token of the client', () => {
+  useFreshServer();
+  const own = `tf_${'a'.repeat(43)}`;
+
+  it('is opened once, however often the client asks', async () => {
+    const replies = await Promise.all(
+      Array.from({ length: 5 }, () => call(server.url, 'POST', '/v1/accounts', { token: own })),
+    );
+    expect(replies.map(({ status }) => status).sort()).toEqual([200, 200, 200, 200, 201]);
+    const [first] = replies;
+    for (const { status, headers, body } of replies) {
+      expect(body).toEqual({ ...(first?.body as object), token: own });
+      expect(headers.get('idempotent-replay')).toBe(status === 200 ? 'true' : null);
+      expect(headers.get('cache-control')).toBe('no-store');
+    }
+    const { accountId } = first?.body as TestAccount;
+    const { body } = await call(server.url, 'GET', '/v1/account', { token: own });
+    expect(body).toMatchObject({ accountId });
+    // Somebody else gets the next number, so nothing else was opened.
+    expect((await openAccount(server.url)).accountId).toBe(accountId + 1);
+  });
+
+  it.each(['tf_short', 'hunter2', `tf_${'a'.repeat(44)}`, `tf_${'!'.repeat(43)}`])(
+    'is not opened with the token %s',
+    async (token) => {
+      const reply = await call(server.url, 'POST', '/v1/accounts', { token });
+      expect([reply.status, errorCode(reply)]).toEqual([400, 'VALIDATION_ERROR']);
+      expect(JSON.stringify(reply.body)).not.toContain(token);
+    },
+  );
 });
 
 describe('orders', () => {

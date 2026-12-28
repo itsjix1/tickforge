@@ -1,8 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test as base, type Page } from '@playwright/test';
 import { Client } from 'pg';
@@ -96,8 +94,7 @@ export interface Trader {
 }
 
 /** Runs the trading bots of the demo. Returns a function that stops them. */
-export async function startBots(url: string): Promise<() => Promise<void>> {
-  const directory = await mkdtemp(path('../../../../.data/e2e-bots-'));
+export function startBots(url: string): () => Promise<void> {
   const child = spawn(
     process.execPath,
     ['--conditions=@tickforge/source', path('../../../bots/src/main.ts')],
@@ -105,7 +102,7 @@ export async function startBots(url: string): Promise<() => Promise<void>> {
       env: {
         ...process.env,
         TICKFORGE_URL: url,
-        BOT_TOKEN_FILE: join(directory, 'tokens.json'),
+        BOT_SECRET: randomBytes(32).toString('base64url'),
         BOT_ACTIVITY: '3',
       },
       stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
@@ -115,7 +112,6 @@ export async function startBots(url: string): Promise<() => Promise<void>> {
   return async () => {
     child.send('stop');
     await exited;
-    await rm(directory, { recursive: true });
   };
 }
 

@@ -33,7 +33,7 @@ import type { ClientLimits } from '../limits.ts';
 import type { Sequencer } from '../sequencer.ts';
 import type { ServerOutcome } from '../state.ts';
 import { isStreamRequest } from '../stream/stream-server.ts';
-import { createToken, hashToken } from '../tokens.ts';
+import { createToken, hashToken, isToken } from '../tokens.ts';
 import {
   bookSchema,
   cancelOrderSchema,
@@ -182,9 +182,12 @@ export function registerRoutes(
   );
 
   app.post('/v1/accounts', { schema: noQuerySchema }, async (request, reply) => {
-    limits.countNewAccount(request.raw);
-    const token = createToken();
-    const { outcome } = await sequencer.submit({
+    const token = chosenToken(request) ?? createToken();
+    // Asking again for an existing account is free, like any other request.
+    if (sequencer.state.findAccountId(hashToken(token)) === null) {
+      limits.countNewAccount(request.raw);
+    }
+    const { outcome, replayed } = await sequencer.submit({
       type: 'createAccount',
       cash: demoCash,
       asset: demoAsset,
@@ -194,7 +197,13 @@ export function registerRoutes(
       throw refusal(outcome);
     }
     const account: NewAccount = { ...outcome.account, token };
-    return reply.code(201).header('cache-control', 'no-store').send(account);
+    if (replayed) {
+      void reply.header('idempotent-replay', 'true');
+    }
+    return reply
+      .code(replayed ? 200 : 201)
+      .header('cache-control', 'no-store')
+      .send(account);
   });
 
   /** Runs before the body is parsed, so strangers cannot probe validation. */
@@ -424,4 +433,20 @@ function rejectMalformedRequest(_error: Error, socket: Socket): void {
     'HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Type: application/json\r\n' +
       `Content-Length: ${body.length}\r\n\r\n${body}`,
   );
+}
+
+/** A token that the client chose for its new account, so that it can ask again. */
+function chosenToken({ headers: { authorization } }: FastifyRequest): string | null {
+  if (authorization === undefined) {
+    return null;
+  }
+  const token = /^Bearer (.+)$/i.exec(authorization)?.[1] ?? '';
+  if (!isToken(token)) {
+    throw new ApiError(
+      400,
+      'VALIDATION_ERROR',
+      'An own token must be tf_ and 32 random bytes as base64url without padding',
+    );
+  }
+  return token;
 }

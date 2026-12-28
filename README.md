@@ -38,7 +38,7 @@ ask `Terminate batch job (Y/N)?`; both answers are fine.
 
 ```sh
 npm run dev            # local PostgreSQL and the server, without bots
-npm run bots           # the bots alone, against a running server
+npm run bots           # the bots alone, against a running server; needs BOT_SECRET
 npm run dev:web        # the web interface with hot reload, against a running server
 npm run check          # lint, type-check and all tests, including those in a browser
 npm run test:e2e       # only the browser tests, with the installed Microsoft Edge
@@ -102,7 +102,7 @@ Bodies and responses are JSON. Endpoints marked with a key need the header
 
 | Endpoint                    |     | Purpose                                                       |
 | --------------------------- | --- | ------------------------------------------------------------- |
-| `POST /v1/accounts`         |     | Open a demo account. The token is returned only here.         |
+| `POST /v1/accounts`         |     | Open a demo account. The token is returned only here. With a token of its own in the header, a client can repeat the request without opening a second account. |
 | `GET /v1/account`           | 🔑  | Own balances, split into available and reserved               |
 | `GET /v1/account/profile`   | 🔑  | Own name, kind (`person` or `bot`) and opening balance        |
 | `POST /v1/account/bot`      | 🔑  | Label the own account as a bot, for good                      |
@@ -328,8 +328,14 @@ covers all commands of all bots, including cancels. When nobody has watched the
 market for a while, the bots cancel their orders and send nothing, so the log does
 not grow. The server's `viewers` channel provides the count; the bots mark their
 own connection as not viewing. They label their accounts as bots, so that the
-leaderboard ranks them separately. Tokens are kept in a gitignored file, so the bots
-keep their accounts. After a crash they cancel leftover orders at the next start.
+leaderboard ranks them separately. After a crash they cancel leftover orders at the next
+start.
+
+The bots store nothing. The token of each bot is an HMAC-SHA256 of its name with the key
+`BOT_SECRET`, so the same secret always leads to the same accounts, on any computer and
+however often they start. Opening an account with a token that already has one returns the
+existing account. The server stores only hashes of the tokens, and a token reveals neither
+the secret nor another token. Use another secret for every market.
 
 | Variable                      |                 Default | Meaning                                |
 | ----------------------------- | ----------------------: | -------------------------------------- |
@@ -342,7 +348,7 @@ keep their accounts. After a crash they cancel leftover orders at the next start
 | `BOT_IDLE_AFTER_MS`           |                 `10000` | Time without viewers before a pause    |
 | `BOT_MEAN_PRICE`              |                 `10000` | Average of the fair price              |
 | `BOT_SEED`                    |                     `1` | Seed of the price and of all decisions |
-| `BOT_TOKEN_FILE`              | `.data/bots/tokens.json` | API tokens; never commit this file    |
+| `BOT_SECRET`                  |                required | At least 43 random characters; the demo makes its own |
 
 ## Exchange rules
 
