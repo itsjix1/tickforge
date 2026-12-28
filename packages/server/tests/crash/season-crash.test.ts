@@ -165,7 +165,12 @@ it('mixes no seasons when killed at random points between many resets', async ()
     const workers = Array.from({ length: 12 }, (_, index) =>
       expect(load(url, `r${round}w${index}`)).rejects.toThrow('fetch failed'),
     );
-    await new Promise((resolve) => setTimeout(resolve, 50 + Math.random() * 400));
+    // At least one reset in every round, however slow the computer is.
+    await waitUntil('another season has begun', async () => {
+      const { status, body } = await call(url, 'GET', '/v1/seasons');
+      return status === 200 && (body as Seasons).current.number > endedSeasons + 1;
+    });
+    await new Promise((resolve) => setTimeout(resolve, Math.random() * 400));
     await server.kill();
     await Promise.all(workers);
 
@@ -193,8 +198,7 @@ it('mixes no seasons when killed at random points between many resets', async ()
     server = await startServerProcess(databaseUrl, env);
   }
 
-  // Otherwise there were no resets that a kill could have interrupted.
-  expect(endedSeasons).toBeGreaterThan(8);
+  expect(endedSeasons).toBeGreaterThanOrEqual(8);
   const after = await Promise.all(names.map((_, i) => profileOf(server.url, accounts[i] ?? expect.fail())));
   expect(after.map(({ name }) => name)).toEqual(names.map(({ name }) => name));
   expect(await server.stop()).toBe(0);

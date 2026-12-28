@@ -119,6 +119,7 @@ it('keeps a correct book although messages are lost', async () => {
   expect(recorder.gaps).toContain('book');
 
   // Not only the final book was right, but every one that was reported.
+  expect(reference.closed, 'The connection to compare with was lost').toBeNull();
   const correct = new Map<number, string>();
   const messages = reference.of('book');
   const seen = new Set(recorder.books.map(({ sequence }) => sequence));
