@@ -108,6 +108,8 @@ export interface StreamClientOptions {
 
 interface Subscription {
   readonly name: ChannelName;
+  /** What the server was last told on this connection. */
+  isViewer: boolean;
   /** Sequence of the local state, or `null` while waiting for a snapshot. */
   sequence: number | null;
   /** Heartbeats received while waiting. The snapshot itself can be missed. */
@@ -125,6 +127,7 @@ export class StreamClient {
   readonly #handlers: StreamHandlers;
   readonly #backoff: { readonly minBackoffMs: number; readonly maxBackoffMs: number };
   readonly #subscriptions: ReadonlyMap<ChannelKey, Subscription>;
+  #viewer: boolean | undefined;
   #socket: WebSocket | null = null;
   #status: StreamStatus = 'closed';
   #attempt = 0;
@@ -141,6 +144,7 @@ export class StreamClient {
   constructor(options: StreamClientOptions) {
     this.#options = options;
     this.#handlers = options.handlers;
+    this.#viewer = options.viewer;
     this.#backoff = {
       minBackoffMs: options.minBackoffMs ?? 250,
       maxBackoffMs: options.maxBackoffMs ?? 15_000,
@@ -148,7 +152,7 @@ export class StreamClient {
     this.#subscriptions = new Map(
       options.channels.map((name) => [
         channelKey(name),
-        { name, sequence: null, heartbeatsWaited: 0 },
+        { name, isViewer: false, sequence: null, heartbeatsWaited: 0 },
       ]),
     );
   }
@@ -178,6 +182,30 @@ export class StreamClient {
 
   close(): void {
     this.#stop('closed');
+  }
+
+  /**
+   * Tells the server whether a person is watching, for example after a browser
+   * tab was hidden. Only channels for which this changes are requested again.
+   */
+  setViewer(viewer: boolean): void {
+    this.#viewer = viewer;
+    if (this.#connectedAt === null) {
+      return; // Part of the first requests on the next connection.
+    }
+    for (const [key, subscription] of this.#subscriptions) {
+      if (isMarketData(subscription.name) && subscription.isViewer !== this.#countsAsViewer(key)) {
+        this.#requestSnapshot(subscription);
+      }
+    }
+  }
+
+  /** Connects at once if the client is only waiting for its next attempt. */
+  retryNow(): void {
+    if (this.#reconnect !== undefined) {
+      clearTimeout(this.#reconnect);
+      this.#connect();
+    }
   }
 
   #connect(): void {
@@ -385,12 +413,24 @@ export class StreamClient {
   #requestSnapshot(subscription: Subscription): void {
     subscription.sequence = null;
     subscription.heartbeatsWaited = 0;
-    const { viewer } = this.#options;
+    subscription.isViewer = this.#countsAsViewer(channelKey(subscription.name));
     this.#send({
       type: 'subscribe',
       ...subscription.name,
-      ...(viewer !== undefined && { viewer }),
+      ...(this.#viewer !== undefined && { viewer: subscription.isViewer }),
     });
+  }
+
+  /**
+   * One channel is enough to count the connection. If a choice was made, only the
+   * first one carries it, so that a change costs a single snapshot.
+   */
+  #countsAsViewer(key: ChannelKey): boolean {
+    if (this.#viewer === undefined) {
+      return true;
+    }
+    const first = [...this.#subscriptions].find(([, { name }]) => isMarketData(name));
+    return this.#viewer && first?.[0] === key;
   }
 
   /** Reports the trades of a snapshot that were not reported before. */
@@ -474,4 +514,9 @@ export class StreamClient {
       this.#handlers.onStatus?.(status);
     }
   }
+}
+
+/** Channels that make a connection a viewer. */
+function isMarketData({ channel }: ChannelName): boolean {
+  return channel !== 'viewers' && channel !== 'account';
 }

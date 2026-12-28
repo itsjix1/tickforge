@@ -189,6 +189,45 @@ describe('connection', () => {
     ]);
   });
 
+  it('changes between watching and not watching with one request', () => {
+    const channels = [{ channel: 'book' }, { channel: 'trades' }, { channel: 'viewers' }] as const;
+    const client = start({ channels, viewer: true });
+    const viewers = () =>
+      FakeSocket.last.sent.map((m) => (m.type === 'subscribe' ? [m.channel, m.viewer] : null));
+    FakeSocket.last.receive(HELLO);
+    expect(viewers()).toEqual([
+      ['book', true],
+      ['trades', false],
+      ['viewers', false],
+    ]);
+    client.setViewer(true);
+    client.setViewer(false);
+    client.setViewer(false);
+    expect(viewers().slice(3)).toEqual([['book', false]]);
+
+    // The choice also holds for the next connection.
+    FakeSocket.last.drop();
+    client.retryNow();
+    expect(FakeSocket.all).toHaveLength(2);
+    client.setViewer(true);
+    FakeSocket.last.receive(HELLO);
+    expect(viewers().map((entry) => entry?.[1])).toEqual([true, false, false]);
+    client.retryNow();
+    expect(FakeSocket.all).toHaveLength(2);
+  });
+
+  it('counts by default, and then stops counting on every channel', () => {
+    const client = start({ channels: [{ channel: 'book' }, { channel: 'trades' }] });
+    FakeSocket.last.receive(HELLO);
+    client.setViewer(false);
+    expect(FakeSocket.last.sent).toEqual([
+      { type: 'subscribe', channel: 'book' },
+      { type: 'subscribe', channel: 'trades' },
+      { type: 'subscribe', channel: 'book', viewer: false },
+      { type: 'subscribe', channel: 'trades', viewer: false },
+    ]);
+  });
+
   it('is replaced with growing delays, which a stable connection resets', () => {
     start({ minBackoffMs: 100, maxBackoffMs: 500 });
     const delays: number[] = [];
