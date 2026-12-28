@@ -67,6 +67,78 @@ test('switches to Arabic and back', async ({ page, market }) => {
   await expect(page.getByRole('heading', { name: 'Place an order' })).toBeVisible();
 });
 
+/**
+ * Compares every nested rounded element with the rule, using only what the
+ * browser has laid out. Pills and circles are left out.
+ */
+const findWrongCorners = (page: Page) =>
+  page.evaluate(() => {
+    const number = (text: string) => parseFloat(text) || 0;
+    const radiusOf = (element: Element) => number(getComputedStyle(element).borderStartStartRadius);
+    const isPill = (element: Element) => {
+      const { borderStartStartRadius: radius } = getComputedStyle(element);
+      return radius === '999px' || radius === '50%';
+    };
+    const rounded = [...document.querySelectorAll('body *')].filter(
+      (element) => radiusOf(element) > 0 && !isPill(element) && element.checkVisibility(),
+    );
+    const wrong: string[] = [];
+    let nested = 0;
+    for (const element of rounded) {
+      const container = element.parentElement?.closest('.card, .tour, .value-card');
+      if (container === null || container === undefined) {
+        continue;
+      }
+      nested += 1;
+      const style = getComputedStyle(container);
+      const outer = number(style.borderStartStartRadius);
+      const isMark = element.matches('.swatch, .balance-bar span');
+      const [box, around] = [element.getBoundingClientRect(), container.getBoundingClientRect()];
+      const distance = isMark
+        ? Math.min(box.top - around.top, around.bottom - box.bottom)
+        : number(style.borderInlineStartWidth) + number(style.paddingInlineStart);
+      const own = number(getComputedStyle(element).getPropertyValue('--own'));
+      const progress = Math.min(1, Math.max(0, (distance / outer - 1.25) / 0.75));
+      const expected =
+        distance <= outer / 2 ? outer - distance : outer / 2 + (own - outer / 2) * progress;
+      if (Math.abs(radiusOf(element) - expected) > 0.05) {
+        wrong.push(`${element.className}: ${radiusOf(element)} instead of ${expected}`);
+      }
+    }
+    return { nested, wrong };
+  });
+
+for (const width of [1440, 900, 360]) {
+  test(`has concentric corners at ${width} pixels`, async ({ page, market }) => {
+    await fillMarket(market);
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(market.url);
+    await expect(page.locator('.preview')).toBeVisible();
+    expect(await findWrongCorners(page)).toMatchObject({ wrong: [] });
+    await page.getByRole('button', { name: 'Start with a demo account' }).click();
+    await page.getByRole('button', { name: 'Skip tour' }).click();
+    // One order that trades and one that waits, so that every screen has rows.
+    for (const price of ['100.20', '90.00']) {
+      await page.getByLabel('Price', { exact: true }).fill(price);
+      await page.getByLabel('Quantity').fill('5');
+      await page.getByRole('button', { name: 'Place buy order' }).click();
+      await expect(page.locator('.form-result')).toContainText(/Bought|Order placed/);
+    }
+    let nested = 0;
+    for (const screen of SCREENS) {
+      await show(page, screen);
+      const tabs = await page.locator('.trade-panels > .tabs button').all();
+      for (const tab of [null, ...tabs]) {
+        await tab?.click();
+        const corners = await findWrongCorners(page);
+        expect(corners.wrong, screen).toEqual([]);
+        nested += corners.nested;
+      }
+    }
+    expect(nested).toBeGreaterThan(30);
+  });
+}
+
 test('uses digits of equal width for prices', async ({ page, market }) => {
   await joinMarket(page, market.url);
   const widths = await page.evaluate(async () => {

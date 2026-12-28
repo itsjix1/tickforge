@@ -1,0 +1,93 @@
+/*
+ * Concentric corners. Every radius of the interface comes from here, except for
+ * pills and circles, which stay as they are.
+ *
+ * All values are numbers of pixels without a unit, because only such numbers can
+ * be divided by each other in every browser.
+ *
+ *   --outer  R, the radius of the rounded container
+ *   --inset  d, its border and padding, the distance between the two edges
+ *   --own    radius of an element that stands far from any corner
+ *
+ * The inner radius follows from the distance:
+ *
+ *   d up to R / 2         R - d, so that both corners share one center
+ *   d up to 1.25 R        R / 2
+ *   d from 1.25 R to 2 R  changes evenly from R / 2 to the own radius
+ *   d from 2 R            the own radius
+ */
+:root {
+  --radius-card: 20;
+  --radius-control: 12;
+  --radius-row: 6;
+  --radius-mark: 4;
+
+  /* Without a container there is no corner to follow. */
+  --outer: var(--radius-control);
+  --inset: calc(2 * var(--outer));
+}
+
+/* Containers. `--pad` is the padding, and the borders are one pixel wide. */
+.card,
+.tour,
+.value-card {
+  --outer: var(--radius-card);
+  --inset: calc(var(--pad) + 1);
+  padding: calc(var(--pad) * 1px);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--outer) * 1px);
+}
+
+.nav-link,
+.banner,
+.notice,
+.field-box,
+.form-result {
+  --own: var(--radius-control);
+}
+
+.row,
+.chart-canvas,
+.ranking-own td {
+  --own: var(--radius-row);
+}
+
+.balance-bar span,
+.swatch {
+  --own: var(--radius-mark);
+}
+
+/* These marks stand among the text, more than two radii from the nearest corner. */
+.balance-bar,
+.balance-legend {
+  --inset: calc(2 * var(--outer));
+}
+
+.nav-link,
+.banner,
+.notice,
+.field-box,
+.form-result,
+.row,
+.chart-canvas,
+.ranking-own td,
+.balance-bar span,
+.swatch {
+  --concentric: calc(
+    max(var(--outer) - var(--inset), var(--outer) / 2) +
+      (var(--own) - var(--outer) / 2) *
+      clamp(0, (var(--inset) - 1.25 * var(--outer)) / (0.75 * var(--outer)), 1)
+  );
+  border-radius: calc(var(--concentric) * 1px);
+}
+
+/* The highlighted row of a table consists of cells. Only its ends are round. */
+.ranking-own td:not(:first-child) {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
+.ranking-own td:not(:last-child) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}

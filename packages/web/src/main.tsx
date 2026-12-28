@@ -4,6 +4,7 @@ import { App } from './app.tsx';
 import { LanguageProvider } from './i18n/language.tsx';
 import './styles/fonts.css';
 import './styles/base.css';
+import './styles/radius.css';
 import './styles/layout.css';
 import './styles/components.css';
 

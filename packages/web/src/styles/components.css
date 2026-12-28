@@ -2,9 +2,7 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
+  --pad: 14;
   background: var(--card);
 }
 
@@ -25,7 +23,6 @@
 .banner {
   padding: 10px 16px;
   border: 1px solid var(--control);
-  border-radius: var(--radius);
   background: var(--raised);
 }
 
@@ -276,7 +273,6 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  border-radius: var(--radius);
   font-size: 40px;
   font-weight: 650;
   line-height: 1.15;
@@ -318,7 +314,8 @@
 
 .chart-card {
   min-height: 0;
-  padding: 10px 12px 8px;
+  --pad: 12;
+  padding-block: 10px 8px;
 }
 
 .chart-top {
@@ -357,7 +354,6 @@
 .chart-canvas {
   position: absolute;
   inset: 0;
-  border-radius: 4px;
 }
 
 .chart-overlay {
@@ -390,7 +386,6 @@
   align-items: center;
   min-height: 24px;
   padding-inline: 6px;
-  border-radius: 6px;
   font-size: 13px;
   line-height: 18px;
 }
@@ -407,7 +402,8 @@
 .book-card,
 .trades-card {
   gap: 4px;
-  padding: 12px 8px 8px;
+  --pad: 8;
+  padding-block-start: 12px;
 }
 
 .book-card h2,
@@ -435,7 +431,6 @@
 .depth {
   position: absolute;
   inset: 1px 0;
-  border-radius: 4px;
   opacity: 0.14;
   transform-origin: right;
   transition: transform 160ms ease-out;
@@ -515,7 +510,7 @@
 .activity-card {
   gap: 8px;
   min-height: 0;
-  padding: 12px;
+  --pad: 12;
 }
 
 .activity-panel {
@@ -566,7 +561,6 @@
   gap: 8px;
   padding-inline: 14px;
   border: 1px solid var(--control);
-  border-radius: var(--radius);
   background: var(--raised);
 }
 
@@ -671,7 +665,6 @@
 
 .form-result {
   padding: 10px 14px;
-  border-radius: var(--radius);
   background: var(--raised);
   font-size: 13px;
 }
@@ -689,8 +682,10 @@
   flex-direction: column;
   gap: 4px;
   min-height: 210px;
-  padding: 24px 28px;
-  border-radius: var(--radius-card);
+  --pad: 24;
+  --inset: var(--pad);
+  border: 0;
+  padding-inline: 28px;
   background: linear-gradient(110deg, var(--accent), var(--accent-end));
   color: var(--on-fill);
 }
@@ -734,7 +729,7 @@
 
 .balance-card {
   gap: 6px;
-  padding: 20px;
+  --pad: 20;
 }
 
 .balance-total {
@@ -749,10 +744,6 @@
   height: 14px;
   margin-block: auto 0;
   padding-block-start: 0;
-}
-
-.balance-bar span {
-  border-radius: 4px;
 }
 
 .balance-available {
@@ -785,14 +776,13 @@
 .swatch {
   width: 14px;
   height: 14px;
-  border-radius: 4px;
 }
 
 /* Leaderboard */
 
 .ranking-card {
   gap: 6px;
-  padding: 18px;
+  --pad: 18;
 }
 
 .ranking-card h2,
@@ -869,7 +859,7 @@
 
 .now-card {
   gap: 8px;
-  padding: 18px;
+  --pad: 18;
 }
 
 .now-card .best-prices {
@@ -883,7 +873,7 @@
 .terms .card {
   height: 100%;
   gap: 4px;
-  padding: 18px;
+  --pad: 18;
 }
 
 .terms dt {
@@ -897,7 +887,7 @@
 
 .about-card {
   gap: 10px;
-  padding: 18px;
+  --pad: 18;
 }
 
 .about-card ul,
@@ -926,9 +916,8 @@
   flex-direction: column;
   gap: 6px;
   width: 340px;
-  padding: 18px;
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-card);
+  --pad: 18;
+  border-color: var(--accent);
   background: var(--raised);
 }
 
@@ -966,7 +955,6 @@
   gap: 16px;
   padding: 8px 16px;
   border: 1px solid var(--control);
-  border-radius: var(--radius);
   background: var(--raised);
 }
 
@@ -1064,8 +1052,9 @@
   }
 
   .chart-card {
-    padding: 8px 8px 6px;
-    border-radius: 16px;
+    --outer: 16;
+    --pad: 8;
+    padding-block: 8px 6px;
   }
 
   .chart-top {
@@ -1126,11 +1115,13 @@
   }
 
   .value-card {
-    padding: 20px;
+    --pad: 20;
+    padding-inline: 20px;
   }
 
   .ranking-card {
-    padding: 14px 10px;
+    --pad: 10;
+    padding-block: 14px;
   }
 
   .ranking :is(th, td):first-child {
