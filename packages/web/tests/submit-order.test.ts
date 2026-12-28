@@ -17,6 +17,11 @@ const refusal = (status: number, code: string) => new ApiError(status, code, cod
 async function submit(answers: readonly (Error | OrderResult)[], abort = new AbortController()) {
   const sent: OrderRequest[] = [];
   const onUnknown = vi.fn();
+  const pauses: number[] = [];
+  const sleep = (ms: number) => {
+    pauses.push(ms);
+    return Promise.resolve();
+  };
   const outcome = submitOrder(
     {
       placeOrder(request) {
@@ -26,9 +31,9 @@ async function submit(answers: readonly (Error | OrderResult)[], abort = new Abo
       },
     },
     order,
-    { signal: abort.signal, onUnknown, sleep: () => Promise.resolve() },
+    { signal: abort.signal, onUnknown, sleep },
   );
-  return { outcome: await outcome, sent, unknown: onUnknown.mock.calls.length };
+  return { outcome: await outcome, sent, unknown: onUnknown.mock.calls.length, pauses };
 }
 
 it('sends an order once if the answer is clear', async () => {
@@ -36,6 +41,7 @@ it('sends an order once if the answer is clear', async () => {
     outcome: { type: 'accepted', result },
     sent: [order],
     unknown: 0,
+    pauses: [],
   });
   const refused = await submit([refusal(422, 'INSUFFICIENT_CASH')]);
   expect(refused.outcome).toEqual({ type: 'refused', code: 'INSUFFICIENT_CASH', status: 422 });
@@ -66,6 +72,19 @@ it('trusts "not executed" only if no earlier attempt is in doubt', async () => {
   ]);
   expect(outcome).toMatchObject({ type: 'refused', code: 'INSUFFICIENT_CASH' });
   expect(sent).toHaveLength(4);
+});
+
+it('says that a limit was reached, but keeps asking after an attempt in doubt', async () => {
+  const limited = new ApiError(429, 'RATE_LIMITED', 'Too fast', 7_000);
+  expect(await submit([limited])).toMatchObject({
+    outcome: { type: 'refused', code: 'RATE_LIMITED', status: 429 },
+    unknown: 0,
+  });
+  const { outcome, sent, pauses } = await submit([network(), limited, result]);
+  expect(outcome).toEqual({ type: 'accepted', result });
+  expect(sent).toHaveLength(3);
+  expect(pauses[0]).toBeLessThan(1_000);
+  expect(pauses[1]).toBe(7_000);
 });
 
 it('stops when the page no longer needs the answer', async () => {

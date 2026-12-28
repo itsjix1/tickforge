@@ -23,6 +23,7 @@ import {
   type UpdateMessage,
 } from '@tickforge/protocol';
 import { reconnectDelay } from './backoff.ts';
+import { retryAfterOf } from './http-client.ts';
 import { OrderBook } from './order-book.ts';
 
 /** Time to connect and to receive the first message. */
@@ -33,6 +34,9 @@ const MISSED_HEARTBEATS = 2.5;
 const STABLE_AFTER_MS = 5_000;
 
 /**
+ * `limited` is like `disconnected`, but the server refused the connection because
+ * there are too many from this address.
+ *
  * `unauthorized` and `unsupported` are final, like `closed`: the token is
  * unknown, or the server speaks another version of the protocol.
  */
@@ -40,6 +44,7 @@ export type StreamStatus =
   | 'connecting'
   | 'connected'
   | 'disconnected'
+  | 'limited'
   | 'unauthorized'
   | 'unsupported'
   | 'closed';
@@ -106,6 +111,7 @@ export interface StreamClientOptions {
   readonly maxBackoffMs?: number;
   readonly random?: () => number;
   readonly webSocket?: typeof globalThis.WebSocket;
+  readonly fetch?: typeof globalThis.fetch;
 }
 
 interface Subscription {
@@ -217,9 +223,8 @@ export class StreamClient {
     if (this.#status !== 'connecting') {
       return; // The status handler closed the client.
     }
-    const url = new URL(this.#options.baseUrl);
+    const url = this.#url();
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-    url.pathname = STREAM_PATH;
     const socket = new (this.#options.webSocket ?? globalThis.WebSocket)(url);
     this.#socket = socket;
     this.#silenceLimitMs = CONNECT_TIMEOUT_MS;
@@ -252,14 +257,53 @@ export class StreamClient {
     ) {
       this.#attempt = 0;
     }
+    const wasRefused = this.#connectedAt === null;
     this.#connectedAt = null;
-    this.#reconnect = setTimeout(
-      () => {
-        this.#connect();
-      },
+    this.#reconnectAfter(
       reconnectDelay(this.#attempt + 1, this.#backoff, this.#options.random ?? Math.random),
     );
     this.#setStatus('disconnected');
+    if (wasRefused) {
+      void this.#respectLimit(this.#reconnect);
+    }
+  }
+
+  #reconnectAfter(delayMs: number): void {
+    clearTimeout(this.#reconnect);
+    this.#reconnect = setTimeout(() => {
+      this.#connect();
+    }, delayMs);
+  }
+
+  /**
+   * A WebSocket does not reveal why it was refused, but the server answers a plain
+   * request to the same address with the reason. If it is a limit, the next
+   * attempt waits as long as the server asks for.
+   */
+  async #respectLimit(attempt: ReturnType<typeof setTimeout> | undefined): Promise<void> {
+    let retryAfterMs: number;
+    try {
+      const response = await (this.#options.fetch ?? globalThis.fetch)(this.#url(), {
+        signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS),
+      });
+      await response.body?.cancel();
+      if (response.status !== 429) {
+        return;
+      }
+      retryAfterMs = retryAfterOf(response);
+    } catch {
+      return; // Not reachable at all, which the next attempt will find out.
+    }
+    if (attempt !== undefined && this.#reconnect === attempt) {
+      this.#reconnectAfter(Math.max(retryAfterMs, this.#backoff.minBackoffMs));
+      this.#setStatus('limited');
+    }
+  }
+
+  #url(): URL {
+    const url = new URL(this.#options.baseUrl);
+    url.pathname = STREAM_PATH;
+    return url;
   }
 
   #stop(status: StreamStatus): void {

@@ -35,7 +35,8 @@ function isUnknown(error: unknown): boolean {
   );
 }
 
-const isNotExecuted = ({ code }: ApiError) => code === 'UNAVAILABLE' || code === 'QUEUE_FULL';
+const isNotExecuted = ({ code, status }: ApiError) =>
+  code === 'UNAVAILABLE' || code === 'QUEUE_FULL' || status === 429;
 
 /**
  * Sends an order until its outcome is certain. Every attempt carries the same
@@ -48,10 +49,14 @@ export async function submitOrder(
 ): Promise<Submission> {
   let hasUnknownAttempt = false;
   for (let attempt = 1; ; attempt += 1) {
+    let askedDelayMs = 0;
     signal.throwIfAborted();
     try {
       return { type: 'accepted', result: await http.placeOrder(order) };
     } catch (error) {
+      if (error instanceof ApiError) {
+        askedDelayMs = error.retryAfterMs;
+      }
       if (isUnknown(error)) {
         hasUnknownAttempt = true;
       } else if (!(error instanceof ApiError)) {
@@ -63,7 +68,7 @@ export async function submitOrder(
     }
     signal.throwIfAborted();
     onUnknown();
-    await sleep(reconnectDelay(attempt, RETRY, random), signal);
+    await sleep(Math.max(askedDelayMs, reconnectDelay(attempt, RETRY, random)), signal);
   }
 }
 

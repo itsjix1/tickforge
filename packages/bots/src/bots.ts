@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { EventEmitter, once, setMaxListeners } from 'node:events';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ApiError, reconnectDelay, StreamClient } from '@tickforge/client';
+import { ApiError, StreamClient } from '@tickforge/client';
 import type { BotConfig } from './config.ts';
 import { FairPrice, STEP_MS } from './fair-price.ts';
 import { seededRandom } from './random.ts';
@@ -11,7 +11,7 @@ import { randomTrader } from './strategies/random-trader.ts';
 import type { MarketView, Strategy } from './strategies/strategy.ts';
 import { trendFollower } from './strategies/trend-follower.ts';
 import { TokenStore } from './token-store.ts';
-import { isTemporary, Trader } from './trader.ts';
+import { isTemporary, retryDelay, Trader } from './trader.ts';
 
 const KEPT_PRICES = 200;
 const RETRY = { minBackoffMs: 500, maxBackoffMs: 5_000 };
@@ -171,7 +171,7 @@ export class Bots {
         if (!isTemporary(error) && !isNewServer) {
           this.#log(`Unexpected error: ${error instanceof Error ? error.message : String(error)}`);
         }
-        await sleep(reconnectDelay(failures, RETRY, this.#random), undefined, { signal }).catch(
+        await sleep(retryDelay(error, failures, RETRY, this.#random), undefined, { signal }).catch(
           () => undefined,
         );
       }

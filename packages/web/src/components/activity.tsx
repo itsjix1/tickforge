@@ -35,7 +35,11 @@ const OrderRow = memo(function OrderRow({
         return;
       }
       const isClosed = error instanceof ApiError && error.code === 'ORDER_NOT_OPEN';
-      notify(isClosed ? text.notOpen : text.cancelFailed, isClosed ? 'info' : 'error');
+      const isTooFast = error instanceof ApiError && error.status === 429;
+      notify(
+        isClosed ? text.notOpen : isTooFast ? text.cancelTooFast : text.cancelFailed,
+        isClosed ? 'info' : 'error',
+      );
       // The row disappears when the stream reports the closed order.
       setIsCancelling(false);
     }

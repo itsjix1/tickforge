@@ -29,8 +29,12 @@ Refused upgrades are answered with the error format of the HTTP API:
 |    400 | `VALIDATION_ERROR`     | The URL has a query string                 |
 |    403 | `ORIGIN_NOT_ALLOWED`   | The page is from another, not allowed origin |
 |    404 | `NOT_FOUND`            | Wrong path                                 |
+|    429 | `TOO_MANY_CONNECTIONS` | The limit of this address is reached; see `Retry-After` |
 |    503 | `UNAVAILABLE`          | The server is starting, recovering or stopping |
-|    503 | `TOO_MANY_CONNECTIONS` | The connection limit is reached            |
+|    503 | `TOO_MANY_CONNECTIONS` | The limit of the server is reached         |
+
+Browsers hide this answer from web pages. A page can send a plain `GET` to the same
+address: it answers 429 with `Retry-After` while the limit is reached, otherwise 426.
 
 ## Channels
 
@@ -85,6 +89,8 @@ server also sends WebSocket pings and drops clients that do not answer.
 | --------------------------- | ------------------------------------- | ----------------------- |
 | Message size                | 4,096 bytes                           | Close 1009              |
 | Messages from a client      | 30 at once, then 10 per second        | Close 4003              |
+| New connections             | 60 per minute and address by default  | Status 429              |
+| Open connections            | 50 per address by default             | Status 429              |
 | Subscriptions               | 7 by default                          | `SUBSCRIPTION_LIMIT`    |
 | Unsent data for one client  | 1 MiB by default                      | Close 4002              |
 

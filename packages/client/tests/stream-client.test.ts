@@ -58,6 +58,7 @@ const level = (price: number, quantity: number) => ({ price, quantity, orderCoun
 const start = (options: Partial<StreamClientOptions>): StreamClient => {
   const client = new StreamClient({
     baseUrl: 'http://exchange.example',
+    fetch: () => Promise.reject(new Error('Not reachable')),
     channels: [{ channel: 'book' }],
     handlers: {},
     random: () => 1,
@@ -310,4 +311,47 @@ it('spreads reconnects over half of the delay', () => {
   expect(reconnectDelay(1, options, () => 1)).toBe(100);
   expect(reconnectDelay(3, options, () => 0.5)).toBe(300);
   expect(reconnectDelay(60, options, () => 1)).toBe(1_000);
+});
+
+describe('a refused connection', () => {
+  const refuse = async (reply: Response, afterHello = false) => {
+    const statuses: StreamStatus[] = [];
+    const asked: string[] = [];
+    start({
+      handlers: { onStatus: (status) => statuses.push(status) },
+      fetch: (input) => {
+        asked.push(input instanceof URL ? input.href : '');
+        return Promise.resolve(reply);
+      },
+    });
+    if (afterHello) {
+      FakeSocket.last.receive(HELLO);
+    }
+    const before = FakeSocket.all.length;
+    FakeSocket.last.drop();
+    await vi.advanceTimersByTimeAsync(0);
+    return { statuses, asked, attempts: () => FakeSocket.all.length - before };
+  };
+  const limited = () => new Response('{}', { status: 429, headers: { 'retry-after': '7' } });
+
+  it('is tried again when the server allows it, if a limit was the reason', async () => {
+    const { statuses, asked, attempts } = await refuse(limited());
+    expect(asked).toEqual(['http://exchange.example/v1/stream']);
+    expect(statuses).toEqual(['connecting', 'disconnected', 'limited']);
+    await vi.advanceTimersByTimeAsync(6_900);
+    expect(attempts()).toBe(0);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(attempts()).toBe(1);
+  });
+
+  it('uses the normal backoff for any other reason', async () => {
+    const { statuses, attempts } = await refuse(new Response('{}', { status: 426 }));
+    expect(statuses).toEqual(['connecting', 'disconnected']);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(attempts()).toBe(1);
+  });
+
+  it('is not asked about if there was a connection', async () => {
+    expect((await refuse(limited(), true)).asked).toEqual([]);
+  });
 });

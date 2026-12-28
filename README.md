@@ -80,6 +80,12 @@ pooler in transaction mode does not support the session lock described below.
 | `STREAM_MAX_SUBSCRIPTIONS` |    `7` | Subscriptions per connection                             |
 | `STREAM_MAX_BUFFER_BYTES` | `1048576` | Unsent data after which a slow client is disconnected  |
 | `STREAM_ALLOWED_ORIGINS` |     empty | Other origins whose web pages may connect, separated by commas |
+| `STREAM_MAX_CONNECTIONS_PER_IP` | `50` | WebSocket connections of one address at the same time |
+| `RATE_LIMIT_NEW_CONNECTIONS_PER_IP` | `60` | New WebSocket connections of one address per minute |
+| `RATE_LIMIT_NEW_ACCOUNTS_PER_IP` | `20` | New accounts of one address per hour                |
+| `RATE_LIMIT_REQUESTS_PER_IP` | `6000` | HTTP requests of one address per minute              |
+| `RATE_LIMIT_REQUESTS_PER_ACCOUNT` | `1800` | HTTP requests with one account's token per minute |
+| `TRUSTED_PROXIES`     |       empty | Addresses or ranges, such as `10.0.0.0/8`, whose `X-Forwarded-For` counts |
 
 `npm run demo` gives new accounts 100,000,000 in cash, so that both sides of the
 market are worth about the same, and logs only warnings.
@@ -126,6 +132,32 @@ for a different order is a conflict.
 Cancelling twice is harmless: the second attempt reports `ORDER_NOT_OPEN`.
 Opening an account is not idempotent. If that response is lost, open another one.
 
+### Limits
+
+Requests above a limit get a 429 with the header `Retry-After` in seconds. They are
+refused before anything is executed, so they can be sent again. An allowance grows
+back evenly: with 60 per minute, one more is allowed every second, and after a quiet
+minute all 60 may come at once. Zero switches a limit off. `/health` is not limited.
+
+- **New accounts and WebSocket connections** have much lower limits than other
+  requests, because each account stays in the log and each connection costs work for
+  every trade.
+- **One address can be many people,** for example in an office. The limits per
+  address are therefore generous. An IPv6 network of size /64 counts as one address.
+- **Bots** wait as long as `Retry-After` says and send the same command again. All
+  bots with their default cap of 20 commands per second stay below the limits. For
+  the highest cap of 200, `RATE_LIMIT_REQUESTS_PER_IP` must be raised, or the bots
+  trade more slowly.
+- **The web interface** says in plain words what happened and when to try again.
+
+**Behind a proxy,** all connections come from the proxy, so all clients would share
+the limits of a single address. Name the proxy in `TRUSTED_PROXIES`, and make sure
+that it appends to `X-Forwarded-For`. The header is read from its end up to the first
+address that is not a trusted proxy, so nothing a client writes into it counts.
+Without `TRUSTED_PROXIES` the header is ignored, and the log says so once. Addresses
+are kept in memory for as long as a limit needs them. They are neither logged nor
+stored.
+
 ### Profiles and leaderboard
 
 The server gives every account a friendly name, such as `Autumn Rabbit 276`. It is
@@ -159,6 +191,8 @@ Every error has the form `{"error":{"code":"...","message":"..."}}`.
 |    413 | `PAYLOAD_TOO_LARGE`                                                                   |
 |    415 | `UNSUPPORTED_MEDIA_TYPE`                                                              |
 |    422 | `INSUFFICIENT_CASH`, `INSUFFICIENT_ASSET`, `NOTIONAL_TOO_LARGE`, `SUPPLY_EXCEEDED`, `CAPACITY_REACHED` |
+|    426 | `UPGRADE_REQUIRED` (`/v1/stream` without WebSocket)                                   |
+|    429 | `RATE_LIMITED`, `TOO_MANY_ACCOUNTS`, `TOO_MANY_CONNECTIONS` (not executed, see `Retry-After`) |
 |    500 | `INTERNAL_ERROR`                                                                      |
 |    503 | `QUEUE_FULL`, `UNAVAILABLE` (not executed), `OUTCOME_UNKNOWN` (retry to find out)     |
 
@@ -380,6 +414,8 @@ rest are worst case.
 - **API:** integration tests against real PostgreSQL.
 - **Failures:** a proxy between server and database withholds, drops or cuts
   traffic at exact points, for example after a commit but before its confirmation.
+- **Limits:** forged and forwarded addresses, each limit alone, the time a client is
+  told to wait, and bots that trade below limits far too low for them.
 - **Crashes:** the server runs as a child process, is killed eight times at random
   moments under concurrent load and restarted. Every acknowledged result must
   match a clean replay of the log, and retrying every order must create no
@@ -491,6 +527,7 @@ packages/
       main.ts         process entry point and signals
       server.ts       startup and shutdown order
       sequencer.ts    ordering, batching, idempotency and recovery
+      limits.ts       rate limits and the address of a client
       state.ts        exchange, candles and token index, rebuilt from the log
       reference-price.ts  median price of recent volume, for valuations
       log-format.ts   versioned encoding of commands
@@ -540,8 +577,10 @@ packages/
 - **Candles reach back at most 10,000 periods** per interval, about a week for `1m`.
 - **No CORS headers.** Allowed web pages can use the stream, but not yet the HTTP API
   from another origin.
-- **No rate limits on the HTTP API.** Anyone who can reach the server can open accounts and fill
-  the log. Tokens neither expire nor can they be revoked. TLS is left to a proxy.
+- **Rate limits only slow abuse down.** They are kept in memory, so a restart resets
+  them, and somebody with many addresses gets many allowances. They do not replace
+  protection against floods in front of the server.
+- **Tokens neither expire nor can they be revoked.** TLS is left to a proxy.
 - **One symbol, one writer, no failover.** A second instance waits for the lock and
   then exits.
 - **Durability is that of PostgreSQL.** The tests kill the server process and break

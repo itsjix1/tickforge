@@ -1,6 +1,7 @@
 import type { Config } from './config.ts';
 import { createApp, registerRoutes, type LogStream } from './http/app.ts';
 import { loadWebApp, registerWebApp } from './http/web-app.ts';
+import { ClientLimits } from './limits.ts';
 import { Sequencer, type AppliedCommand, type StateListener } from './sequencer.ts';
 import { StreamServer } from './stream/stream-server.ts';
 import { hashToken } from './tokens.ts';
@@ -27,10 +28,12 @@ export interface ServerHooks {
 export async function startServer(config: Config, hooks: ServerHooks): Promise<RunningServer> {
   const webApp = await loadWebApp(config.webRoot);
   const app = createApp(config.logLevel, hooks.logStream);
+  const limits = new ClientLimits(config.limits);
   let sequencer: Sequencer | null = null;
   const stream = new StreamServer(
     app.server,
     config.stream,
+    limits,
     (token) => sequencer?.state.findAccountId(hashToken(token)) ?? null,
   );
   const { feed } = stream;
@@ -69,7 +72,7 @@ export async function startServer(config: Config, hooks: ServerHooks): Promise<R
 
   let url: string;
   try {
-    registerRoutes(app, running, config);
+    registerRoutes(app, running, limits, config);
     registerWebApp(app, webApp);
     url = await app.listen({ host: config.host, port: config.port });
   } catch (error) {

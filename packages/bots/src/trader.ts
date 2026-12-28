@@ -32,7 +32,21 @@ export interface TraderOptions {
 
 /** True if the same request can succeed later. */
 export function isTemporary(error: unknown): boolean {
-  return error instanceof NetworkError || (error instanceof ApiError && error.status >= 500);
+  return (
+    error instanceof NetworkError ||
+    (error instanceof ApiError && (error.status >= 500 || error.status === 429))
+  );
+}
+
+/** Backs off, and at least as long as the server asked for. */
+export function retryDelay(
+  error: unknown,
+  attempt: number,
+  limits: Parameters<typeof reconnectDelay>[1],
+  random: Random,
+): number {
+  const asked = error instanceof ApiError ? error.retryAfterMs : 0;
+  return Math.max(asked, reconnectDelay(attempt, limits, random));
 }
 
 /** One bot: an account, a strategy and strictly one command at a time. */
@@ -207,7 +221,7 @@ export class Trader {
         if (!isTemporary(error)) {
           throw error;
         }
-        await sleep(reconnectDelay(attempt, RETRY, random), undefined, { signal: abandoned });
+        await sleep(retryDelay(error, attempt, RETRY, random), undefined, { signal: abandoned });
       }
     }
   }

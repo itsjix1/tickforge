@@ -30,6 +30,8 @@ export const en = {
     disclaimer:
       'Fake money only. Prices are simulated and unrelated to any real market. This is not financial advice.',
     failed: 'We could not open an account. Check your connection and try again.',
+    limited: (time: string) =>
+      `Many accounts were opened from your network. You can open the next one at ${time}.`,
     busy: 'The market is not accepting new accounts right now. Try again in a moment.',
     expired:
       'This market does not know your saved account any more. Its data was probably reset. You can start again with a new one.',
@@ -39,6 +41,9 @@ export const en = {
     connecting: 'Connecting',
     connected: 'Live',
     disconnected: 'Reconnecting',
+    limited: 'Waiting',
+    limitedLong:
+      'There are too many connections from your network. We will try again in a moment.',
     unauthorized: 'Signed out',
     unsupported: 'Update needed',
     closed: 'Offline',
@@ -164,6 +169,7 @@ export const en = {
 
   /** By error code of the server. */
   refusals: {
+    RATE_LIMITED: 'Not placed: too many requests in a short time. Wait a moment and try again.',
     INSUFFICIENT_CASH: 'Not placed: the price moved and the order now costs more than your cash.',
     INSUFFICIENT_ASSET: 'Not placed: you do not have enough available units.',
     NOTIONAL_TOO_LARGE: 'Not placed: the order is too large.',
@@ -187,6 +193,8 @@ export const en = {
       `Cancel: ${side} ${quantity} at ${price}`,
     cancelled: 'Order cancelled',
     notOpen: 'This order was already filled or cancelled.',
+    cancelTooFast:
+      'Not cancelled yet: too many requests in a short time. Wait a moment and try again.',
     cancelFailed: 'We could not confirm this. Trying again is safe.',
     empty: 'No open orders. A limit order waits here until somebody trades with it.',
     emptyFills: 'No fills yet. Your trades will appear here.',

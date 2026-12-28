@@ -87,7 +87,7 @@ function ConnectionBanner() {
   }
   return (
     <div className="banner banner-row">
-      <span>{text.stale}</span>
+      <span>{status === 'limited' ? text.limitedLong : text.stale}</span>
       <button type="button" className="small-button" onClick={session.retryNow}>
         {text.retry}
       </button>

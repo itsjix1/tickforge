@@ -3,11 +3,19 @@ export class ApiError extends Error {
   override readonly name = 'ApiError';
   readonly statusCode: number;
   readonly code: string;
+  /** Sent as `Retry-After`. `null` if waiting does not help. */
+  readonly retryAfterSeconds: number | null;
 
-  constructor(statusCode: number, code: string, message: string) {
+  constructor(
+    statusCode: number,
+    code: string,
+    message: string,
+    retryAfterSeconds: number | null = statusCode === 503 ? 1 : null,
+  ) {
     super(message);
     this.statusCode = statusCode;
     this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 

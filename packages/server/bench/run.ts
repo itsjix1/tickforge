@@ -1,6 +1,7 @@
 import { cpus, totalmem } from 'node:os';
 import { Client } from 'pg';
 import { startPostgres } from '../dev/postgres.ts';
+import { NO_LIMITS } from '../dev/no-limits.ts';
 import { startServerProcess, type ServerProcess } from '../dev/server-process.ts';
 import { LoadGenerator, type LoadResult } from './load.ts';
 
@@ -16,7 +17,12 @@ const SWEEP = [
 ];
 
 /** Enough money that orders are practically never refused. */
-const SERVER_ENV = { DEMO_CASH: '1000000000000', DEMO_ASSET: '1000000000', LOG_LEVEL: 'info' };
+const SERVER_ENV = {
+  ...NO_LIMITS,
+  DEMO_CASH: '1000000000000',
+  DEMO_ASSET: '1000000000',
+  LOG_LEVEL: 'info',
+};
 
 const count = (value: number) => Math.round(value).toLocaleString('en-US');
 const percentile = (sorted: Float64Array, ratio: number) =>

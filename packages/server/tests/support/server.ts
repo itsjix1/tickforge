@@ -1,4 +1,5 @@
 import { onTestFinished } from 'vitest';
+import { NO_LIMITS } from '../../dev/no-limits.ts';
 import { loadConfig } from '../../src/config.ts';
 import { startServer, type RunningServer } from '../../src/server.ts';
 
@@ -7,6 +8,9 @@ export interface TestServer extends RunningServer {
   readonly log: () => string;
   readonly fatalErrors: readonly unknown[];
 }
+
+/** An empty value means the default. */
+export const DEFAULT_LIMITS = Object.fromEntries(Object.keys(NO_LIMITS).map((name) => [name, '']));
 
 /** Runs a server inside the test process and stops it when the test ends. */
 export async function startTestServer(
@@ -30,6 +34,7 @@ export async function launchTestServer(
     PORT: '0',
     LOG_LEVEL: 'trace',
     LOCK_TIMEOUT_MS: '5000',
+    ...NO_LIMITS,
     ...env,
   });
   const server = await startServer(config, {

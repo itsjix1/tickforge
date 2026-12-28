@@ -20,6 +20,10 @@ describe('loadConfig', () => {
     [{ DATABASE_URL, MAX_QUEUE: '0' }, 'MAX_QUEUE'],
     [{ DATABASE_URL, DEMO_CASH: '1.5' }, 'DEMO_CASH'],
     [{ DATABASE_URL, LOG_LEVEL: 'loud' }, 'LOG_LEVEL'],
+    [{ DATABASE_URL, RATE_LIMIT_NEW_ACCOUNTS_PER_IP: '-1' }, 'RATE_LIMIT_NEW_ACCOUNTS_PER_IP'],
+    [{ DATABASE_URL, TRUSTED_PROXIES: 'localhost' }, 'TRUSTED_PROXIES'],
+    [{ DATABASE_URL, TRUSTED_PROXIES: '10.0.0.0/33' }, 'TRUSTED_PROXIES'],
+    [{ DATABASE_URL, TRUSTED_PROXIES: '10.0.0.1, *' }, 'TRUSTED_PROXIES'],
   ])('rejects %j without repeating the password', (env, name) => {
     expect(() => loadConfig(env)).toThrow(name);
     expect(() => loadConfig(env)).not.toThrow('hunter2');

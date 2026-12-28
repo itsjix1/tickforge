@@ -19,11 +19,14 @@ export class ApiError extends Error {
   override readonly name = 'ApiError';
   readonly status: number;
   readonly code: string;
+  /** How long the server asks to wait, or zero. */
+  readonly retryAfterMs: number;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, retryAfterMs = 0) {
     super(message);
     this.status = status;
     this.code = code;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -118,6 +121,7 @@ export class HttpClient {
   async #request<Result>(method: string, path: string, body?: unknown): Promise<Result> {
     let status: number;
     let result: unknown;
+    let retryAfterMs: number;
     try {
       const response = await this.#fetch(this.#baseUrl + path, {
         method,
@@ -129,6 +133,7 @@ export class HttpClient {
         signal: AbortSignal.timeout(this.#timeoutMs),
       });
       status = response.status;
+      retryAfterMs = retryAfterOf(response);
       result = await response.json();
     } catch (error) {
       throw new NetworkError(`${method} ${path} failed`, { cause: error });
@@ -137,6 +142,12 @@ export class HttpClient {
       return result as Result;
     }
     const { error } = result as Partial<ErrorBody>;
-    throw new ApiError(status, error?.code ?? 'UNKNOWN', error?.message ?? `Status ${status}`);
+    throw new ApiError(status, error?.code ?? 'UNKNOWN', error?.message ?? `Status ${status}`, retryAfterMs);
   }
+}
+
+/** Reads the header in its form as a number of seconds. */
+export function retryAfterOf({ headers }: Response): number {
+  const seconds = Number(headers.get('retry-after') ?? 0);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1_000 : 0;
 }

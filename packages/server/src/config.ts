@@ -1,3 +1,5 @@
+import { parseProxies } from './client-address.ts';
+import type { LimitOptions } from './limits.ts';
 import type { StreamOptions } from './stream/stream-server.ts';
 
 export interface Config {
@@ -17,6 +19,7 @@ export interface Config {
   /** Directory of the built web interface, or `null` for the default one. */
   readonly webRoot: string | null;
   readonly stream: StreamOptions;
+  readonly limits: LimitOptions;
 }
 
 const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'];
@@ -60,6 +63,14 @@ export function loadConfig(env: Environment): Config {
       maxSubscriptions: integer('STREAM_MAX_SUBSCRIPTIONS', 7, 1, 7),
       maxBufferBytes: integer('STREAM_MAX_BUFFER_BYTES', 1_048_576, 1_024, 1_073_741_824),
       allowedOrigins: parseOrigins(env.STREAM_ALLOWED_ORIGINS ?? ''),
+    },
+    limits: {
+      requestsPerIp: integer('RATE_LIMIT_REQUESTS_PER_IP', 6_000, 0, 1_000_000),
+      requestsPerAccount: integer('RATE_LIMIT_REQUESTS_PER_ACCOUNT', 1_800, 0, 1_000_000),
+      newAccountsPerIp: integer('RATE_LIMIT_NEW_ACCOUNTS_PER_IP', 20, 0, 1_000_000),
+      newConnectionsPerIp: integer('RATE_LIMIT_NEW_CONNECTIONS_PER_IP', 60, 0, 1_000_000),
+      openConnectionsPerIp: integer('STREAM_MAX_CONNECTIONS_PER_IP', 50, 0, 100_000),
+      trustedProxies: parseProxies(env.TRUSTED_PROXIES ?? ''),
     },
   };
 }

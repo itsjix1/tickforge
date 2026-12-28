@@ -9,10 +9,12 @@ import { expect, it, onTestFinished } from 'vitest';
 import { findFreePort } from '../../dev/postgres.ts';
 import { call, waitUntil } from '../support/client.ts';
 import { createDatabase, readLog, replayLog } from '../support/database.ts';
-import { startTestServer } from '../support/server.ts';
+import { DEFAULT_LIMITS, startTestServer } from '../support/server.ts';
 import { StreamProbe } from '../support/stream.ts';
 
+/** With the default limits, which the bots must be able to live with. */
 const SERVER = {
+  ...DEFAULT_LIMITS,
   STREAM_BOOK_INTERVAL_MS: '20',
   STREAM_HEARTBEAT_MS: '500',
   DEMO_CASH: '100000000',
@@ -268,4 +270,24 @@ it('cancels orders left by a crash and stops cleanly as a process', async () => 
   for (const token of values) {
     expect(crashed.output() + next.output()).not.toContain(token);
   }
+});
+
+it('slows down when the server asks for it, without losing an order', async () => {
+  const databaseUrl = await createDatabase();
+  const { url } = await startTestServer(databaseUrl, {
+    ...SERVER,
+    RATE_LIMIT_REQUESTS_PER_IP: '600',
+    RATE_LIMIT_REQUESTS_PER_ACCOUNT: '200',
+  });
+  const { bots, log, commands } = startBots(url, tokenFile());
+  await watch(url);
+  await sleep(12_000);
+  expect(await bots.stop()).toBe(true);
+
+  const entries = await readLog(databaseUrl);
+  // Some commands were refused and sent again later.
+  expect(commands.length).toBeGreaterThan(entries.length);
+  expect(entries.length).toBeGreaterThan(40);
+  expect((await replayLog(databaseUrl)).state.exchange.depth(1)).toEqual(EMPTY);
+  await expectNoRefusals(databaseUrl, log);
 });

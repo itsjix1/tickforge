@@ -28,8 +28,12 @@ export class Market {
     return `http://127.0.0.1:${this.port}`;
   }
 
-  async start(): Promise<void> {
-    this.#server = await startServerProcess(this.databaseUrl, { ...SERVER_ENV, PORT: this.port });
+  async start(env: Readonly<Record<string, string>> = {}): Promise<void> {
+    this.#server = await startServerProcess(this.databaseUrl, {
+      ...SERVER_ENV,
+      PORT: this.port,
+      ...env,
+    });
   }
 
   /** Ends the server without any warning, like a crash. */

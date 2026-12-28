@@ -2,6 +2,7 @@ import type { Socket } from 'node:net';
 import type { Rejection, RejectionCode } from '@tickforge/exchange';
 import {
   MAX_BOOK_LEVELS,
+  STREAM_PATH,
   type Account,
   type AccountProfile,
   type Book,
@@ -26,6 +27,7 @@ import Fastify, {
 import type { Config } from '../config.ts';
 import { ApiError, unavailable } from '../errors.ts';
 import { Leaderboards } from '../leaderboard.ts';
+import type { ClientLimits } from '../limits.ts';
 import type { Sequencer } from '../sequencer.ts';
 import type { ServerOutcome } from '../state.ts';
 import { isStreamRequest } from '../stream/stream-server.ts';
@@ -46,6 +48,7 @@ import {
 const BODY_LIMIT_BYTES = 4_096;
 const REQUEST_TIMEOUT_MS = 30_000;
 const LEADERBOARD_MAX_AGE_MS = 1_000;
+const HEALTH_PATH = '/health';
 
 export interface LogStream {
   write(line: string): void;
@@ -81,8 +84,8 @@ export function createApp(logLevel: string, logStream?: LogStream) {
 
   app.setErrorHandler<FastifyError | ApiError>((error, request, reply) => {
     if (error instanceof ApiError) {
-      if (error.statusCode === 503) {
-        void reply.header('retry-after', '1');
+      if (error.retryAfterSeconds !== null) {
+        void reply.header('retry-after', String(error.retryAfterSeconds));
       }
       return sendError(reply, error.statusCode, error.code, error.message);
     }
@@ -110,9 +113,23 @@ export function createApp(logLevel: string, logStream?: LogStream) {
 export function registerRoutes(
   app: FastifyInstance,
   sequencer: Sequencer,
+  limits: ClientLimits,
   { demoCash, demoAsset }: Pick<Config, 'demoCash' | 'demoAsset'>,
 ): void {
-  app.get('/health', (_request, reply) => {
+  let hasWarned = false;
+  // Health checks must not fail because somebody else uses the same address.
+  app.addHook('onRequest', (request, _reply, done) => {
+    if (!hasWarned && limits.ignoresProxies && 'x-forwarded-for' in request.headers) {
+      hasWarned = true;
+      app.log.warn('Ignored X-Forwarded-For. Behind a proxy, TRUSTED_PROXIES must be set');
+    }
+    if (request.routeOptions.url !== HEALTH_PATH) {
+      limits.countRequest(request.raw);
+    }
+    done();
+  });
+
+  app.get(HEALTH_PATH, (_request, reply) => {
     const { status } = sequencer;
     return status === 'running'
       ? { status: 'ok', lastSequence: sequencer.state.exchange.lastSequence }
@@ -150,7 +167,8 @@ export function registerRoutes(
     },
   );
 
-  app.post('/v1/accounts', { schema: noQuerySchema }, async (_request, reply) => {
+  app.post('/v1/accounts', { schema: noQuerySchema }, async (request, reply) => {
+    limits.countNewAccount(request.raw);
     const token = createToken();
     const { outcome } = await sequencer.submit({
       type: 'createAccount',
@@ -174,6 +192,7 @@ export function registerRoutes(
     if (accountId === null) {
       throw new ApiError(401, 'UNAUTHORIZED', 'Send a valid API token as a bearer token');
     }
+    limits.countAccountRequest(accountId);
     accountIds.set(request, accountId);
     done();
   };
@@ -222,6 +241,13 @@ export function registerRoutes(
       return profileOf(accountId);
     },
   );
+
+  // Browsers do not tell a page why a WebSocket was refused. It can ask here.
+  app.get(STREAM_PATH, (request, reply) => {
+    limits.checkConnection(request.raw);
+    void reply.header('upgrade', 'websocket');
+    throw new ApiError(426, 'UPGRADE_REQUIRED', 'Connect with the WebSocket protocol');
+  });
 
   const leaderboards = new Leaderboards(LEADERBOARD_MAX_AGE_MS);
   app.get('/v1/leaderboard', { schema: noQuerySchema }, (request, reply): Leaderboard => {

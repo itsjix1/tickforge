@@ -4,7 +4,9 @@ import { LogoIcon } from '../components/icons.tsx';
 import { BestPrices, LastPrice } from '../components/market-header.tsx';
 import { OrderBookCard } from '../components/order-book.tsx';
 import { LanguageButton } from '../components/shell.tsx';
+import type { Messages } from '../i18n/en.ts';
 import { useText } from '../i18n/language.tsx';
+import { formatMinute } from '../lib/format.ts';
 import { useSlice } from '../lib/slice.ts';
 import { SessionContext } from '../market/context.ts';
 import { MarketSession } from '../market/session.ts';
@@ -41,6 +43,17 @@ function Preview() {
   );
 }
 
+function describeFailure(failure: unknown, text: Messages['welcome']): string {
+  if (!(failure instanceof ApiError)) {
+    return text.failed;
+  }
+  if (failure.status === 429) {
+    // Rounded up to the next minute, because the time is shown without seconds.
+    return text.limited(formatMinute(Date.now() + failure.retryAfterMs + 60_000));
+  }
+  return failure.status === 503 ? text.busy : text.failed;
+}
+
 export function WelcomeScreen({
   isExpired,
   onStart,
@@ -59,8 +72,7 @@ export function WelcomeScreen({
       const { token } = await new HttpClient({ baseUrl: location.origin }).createAccount();
       onStart(token);
     } catch (failure) {
-      const isBusy = failure instanceof ApiError && failure.status === 503;
-      setError(isBusy ? text.busy : text.failed);
+      setError(describeFailure(failure, text));
       setIsOpening(false);
     }
   };

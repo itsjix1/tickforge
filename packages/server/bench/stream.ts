@@ -6,6 +6,7 @@ import { STREAM_PATH, type ServerMessage } from '@tickforge/protocol';
 import { Pool } from 'undici';
 import { WebSocket } from 'ws';
 import { startPostgres } from '../dev/postgres.ts';
+import { NO_LIMITS } from '../dev/no-limits.ts';
 import { loadConfig } from '../src/config.ts';
 import { startServer } from '../src/server.ts';
 
@@ -198,6 +199,7 @@ async function measure(databaseUrl: string, clients: number): Promise<void> {
       DATABASE_URL: databaseUrl,
       PORT: '0',
       LOG_LEVEL: 'warn',
+      ...NO_LIMITS,
       DEMO_ASSET: '1000000',
     }),
     {

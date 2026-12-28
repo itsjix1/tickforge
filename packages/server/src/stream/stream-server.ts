@@ -2,6 +2,8 @@ import { STATUS_CODES, type IncomingMessage, type Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { CloseCode, MAX_CLIENT_MESSAGE_BYTES, STREAM_PATH } from '@tickforge/protocol';
 import { WebSocketServer } from 'ws';
+import { ApiError } from '../errors.ts';
+import type { ClientLimits } from '../limits.ts';
 import { Connection, type ConnectionOptions } from './connection.ts';
 import { MarketFeed } from './feed.ts';
 
@@ -26,6 +28,7 @@ export function isStreamRequest(request: IncomingMessage): boolean {
 export class StreamServer {
   readonly feed: MarketFeed;
   readonly #options: StreamOptions;
+  readonly #limits: ClientLimits;
   readonly #findAccountId: (token: string) => number | null;
   readonly #connections = new Set<Connection>();
   readonly #heartbeat: NodeJS.Timeout;
@@ -40,9 +43,11 @@ export class StreamServer {
   constructor(
     httpServer: Server,
     options: StreamOptions,
+    limits: ClientLimits,
     findAccountId: (token: string) => number | null,
   ) {
     this.#options = options;
+    this.#limits = limits;
     this.#findAccountId = findAccountId;
     this.feed = new MarketFeed({
       bookIntervalMs: options.bookIntervalMs,
@@ -79,33 +84,41 @@ export class StreamServer {
     socket.on('error', () => {
       socket.destroy();
     });
+    let release: () => void;
+    try {
+      this.#checkUpgrade(request);
+      release = this.#limits.openConnection(request);
+    } catch (error) {
+      refuseUpgrade(socket, error);
+      return;
+    }
+    // Also if the handshake fails, when there will be no connection.
+    socket.once('close', release);
+    this.#sockets.handleUpgrade(request, socket, head, (webSocket) => {
+      const connection = new Connection(webSocket, this.feed, this.#options, this.#findAccountId);
+      this.#connections.add(connection);
+      webSocket.once('close', () => this.#connections.delete(connection));
+    });
+  }
+
+  /** Throws the reason why a request cannot become a connection. */
+  #checkUpgrade(request: IncomingMessage): void {
     const { origin, host } = request.headers;
     if (!isStreamRequest(request)) {
-      refuseUpgrade(socket, 404, 'NOT_FOUND', 'No such endpoint');
+      throw new ApiError(404, 'NOT_FOUND', 'No such endpoint');
     } else if (request.url !== STREAM_PATH) {
       // A token in a URL would end up in logs and browser histories.
-      refuseUpgrade(socket, 400, 'VALIDATION_ERROR', 'The stream accepts no query parameters');
+      throw new ApiError(400, 'VALIDATION_ERROR', 'The stream accepts no query parameters');
     } else if (
       origin !== undefined &&
       !isSameHost(origin, host) &&
       !this.#options.allowedOrigins.includes(origin)
     ) {
-      refuseUpgrade(socket, 403, 'ORIGIN_NOT_ALLOWED', 'This origin is not allowed');
+      throw new ApiError(403, 'ORIGIN_NOT_ALLOWED', 'This origin is not allowed');
     } else if (this.#isClosing || !this.feed.isReady) {
-      refuseUpgrade(socket, 503, 'UNAVAILABLE', 'The stream is not available');
+      throw new ApiError(503, 'UNAVAILABLE', 'The stream is not available');
     } else if (this.#connections.size >= this.#options.maxConnections) {
-      refuseUpgrade(socket, 503, 'TOO_MANY_CONNECTIONS', 'The connection limit is reached');
-    } else {
-      this.#sockets.handleUpgrade(request, socket, head, (webSocket) => {
-        const connection = new Connection(
-          webSocket,
-          this.feed,
-          this.#options,
-          this.#findAccountId,
-        );
-        this.#connections.add(connection);
-        webSocket.once('close', () => this.#connections.delete(connection));
-      });
+      throw new ApiError(503, 'TOO_MANY_CONNECTIONS', 'The connection limit is reached');
     }
   }
 
@@ -125,10 +138,16 @@ function isSameHost(origin: string, host: string | undefined): boolean {
 }
 
 /** Uses the error format of the HTTP API. */
-function refuseUpgrade(socket: Duplex, status: number, code: string, message: string): void {
+function refuseUpgrade(socket: Duplex, error: unknown): void {
+  if (!(error instanceof ApiError)) {
+    throw error;
+  }
+  const { statusCode, code, message, retryAfterSeconds } = error;
   const body = JSON.stringify({ error: { code, message } });
+  const retryAfter = retryAfterSeconds === null ? '' : `Retry-After: ${retryAfterSeconds}\r\n`;
   socket.end(
-    `HTTP/1.1 ${status} ${STATUS_CODES[status] ?? ''}\r\nConnection: close\r\n` +
+    `HTTP/1.1 ${statusCode} ${STATUS_CODES[statusCode] ?? ''}\r\nConnection: close\r\n` +
+      retryAfter +
       `Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
   );
 }
