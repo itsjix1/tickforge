@@ -11,10 +11,18 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "start": "node dist/main.js"
+    "start": "node dist/main.js",
+    "bench": "node --conditions=@tickforge/source bench/hosting.ts"
   },
   "dependencies": {
     "@tickforge/bots": "0.1.0",
     "@tickforge/server": "0.1.0"
+  },
+  "devDependencies": {
+    "@tickforge/client": "0.1.0",
+    "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2",
+    "pg": "^8.23.1",
+    "ws": "^8.23.4"
   }
 }
