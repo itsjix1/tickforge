@@ -37,7 +37,8 @@ const STABLE_AFTER_MS = 5_000;
 
 /**
  * `limited` is like `disconnected`, but the server refused the connection because
- * there are too many from this address.
+ * there are too many from this address. `waking` means that there is a server, or a
+ * proxy in front of it, but the market is not ready yet.
  *
  * `unauthorized` and `unsupported` are final, like `closed`: the token is
  * unknown, or the server speaks another version of the protocol.
@@ -47,6 +48,7 @@ export type StreamStatus =
   | 'connected'
   | 'disconnected'
   | 'limited'
+  | 'waking'
   | 'unauthorized'
   | 'unsupported'
   | 'closed';
@@ -104,6 +106,8 @@ export interface StreamHandlers {
       readonly isInitial: boolean;
     },
   ): void;
+  /** Commands wait for the server's database to wake up, or no longer. */
+  onWaking?(isWaking: boolean): void;
   /** A message was missed and a new snapshot was requested. */
   onGap?(channel: ChannelKey): void;
   /** The server refused a request, for example because of a limit. */
@@ -282,7 +286,7 @@ export class StreamClient {
     );
     this.#setStatus('disconnected');
     if (wasRefused) {
-      void this.#respectLimit(this.#reconnect);
+      void this.#findReason(this.#reconnect);
     }
   }
 
@@ -295,17 +299,23 @@ export class StreamClient {
 
   /**
    * A WebSocket does not reveal why it was refused, but the server answers a plain
-   * request to the same address with the reason. If it is a limit, the next
-   * attempt waits as long as the server asks for.
+   * request to the same address with the reason. If it is a limit or a server that is
+   * not ready, the next attempt waits as long as the server asks for.
    */
-  async #respectLimit(attempt: ReturnType<typeof setTimeout> | undefined): Promise<void> {
+  async #findReason(attempt: ReturnType<typeof setTimeout> | undefined): Promise<void> {
     let retryAfterMs: number;
+    let status: StreamStatus;
     try {
       const response = await (this.#options.fetch ?? globalThis.fetch)(this.#url(), {
         signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS),
       });
       await response.body?.cancel();
-      if (response.status !== 429) {
+      if (response.status === 429) {
+        status = 'limited';
+      } else if (response.ok || response.status >= 500) {
+        // The server itself never answers with success here, but a loading page does.
+        status = 'waking';
+      } else {
         return;
       }
       retryAfterMs = retryAfterOf(response);
@@ -314,7 +324,7 @@ export class StreamClient {
     }
     if (attempt !== undefined && this.#reconnect === attempt) {
       this.#reconnectAfter(Math.max(retryAfterMs, this.#backoff.minBackoffMs));
-      this.#setStatus('limited');
+      this.#setStatus(status);
     }
   }
 
@@ -383,6 +393,9 @@ export class StreamClient {
         break;
       case 'heartbeat':
         this.#receiveHeartbeat(message);
+        break;
+      case 'waking':
+        this.#handlers.onWaking?.(message.isWaking);
         break;
       case 'error':
         this.#handlers.onError?.(message.code, message.message);

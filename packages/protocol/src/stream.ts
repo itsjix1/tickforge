@@ -116,6 +116,15 @@ export interface ErrorMessage {
 
 export type UnsubscribedMessage = ChannelName & { readonly type: 'unsubscribed' };
 
+/**
+ * The database of the server was asleep, and commands wait until it is awake. Market
+ * data stays valid in the meantime. Sent only if it takes long enough to be noticed.
+ */
+export interface WakingMessage {
+  readonly type: 'waking';
+  readonly isWaking: boolean;
+}
+
 /** Replaces everything the client knows about the channel. */
 interface Snapshot {
   readonly type: 'snapshot';
@@ -248,5 +257,6 @@ export type ServerMessage =
   | HeartbeatMessage
   | ErrorMessage
   | UnsubscribedMessage
+  | WakingMessage
   | SnapshotMessage
   | UpdateMessage;

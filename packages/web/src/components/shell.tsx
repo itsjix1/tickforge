@@ -52,7 +52,9 @@ function Navigation({ screen }: { readonly screen: Screen }) {
 
 function ConnectionStatus() {
   const text = useText().status;
-  const status = useSlice(useSession().status);
+  const session = useSession();
+  const connection = useSlice(session.status);
+  const status = useSlice(session.isWaking) ? 'waking' : connection;
   return (
     <span className={`status status-${status === 'connected' ? 'live' : 'waiting'}`} role="status">
       <span className="status-dot" aria-hidden="true" />
@@ -66,6 +68,7 @@ function ConnectionBanner() {
   const text = useText().status;
   const session = useSession();
   const status = useSlice(session.status);
+  const isWaking = useSlice(session.isWaking) || status === 'waking';
   const hasData = useSlice(session.book) !== null;
   if (status === 'unsupported') {
     return (
@@ -80,6 +83,14 @@ function ConnectionBanner() {
         >
           {text.reload}
         </button>
+      </div>
+    );
+  }
+  if (isWaking) {
+    return (
+      <div className="banner banner-row" role="status">
+        <span>{text.wakingLong}</span>
+        <span className="spinner" aria-hidden="true" />
       </div>
     );
   }

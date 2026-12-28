@@ -24,68 +24,60 @@ export interface ServerHooks {
   readonly onApplied?: StateListener['onApplied'];
 }
 
-/** Rebuilds the state from the log, then starts to listen. */
+/**
+ * Listens at once, so that visitors get the page while the state is rebuilt. Until
+ * then the API answers with 503. Resolves when commands are accepted.
+ */
 export async function startServer(config: Config, hooks: ServerHooks): Promise<RunningServer> {
   const webApp = await loadWebApp(config.webRoot);
   const app = createApp(config.logLevel, hooks.logStream);
   const limits = new ClientLimits(config.limits);
-  let sequencer: Sequencer | null = null;
   const stream = new StreamServer(
     app.server,
     config.stream,
     limits,
     {
-      findAccountId: (token) => sequencer?.state.findAccountId(hashToken(token)) ?? null,
-      season: () => {
-        if (sequencer === null) {
-          throw new Error('Connections are accepted only when there is a state');
-        }
-        return sequencer.season;
-      },
+      findAccountId: (token) => sequencer.state.findAccountId(hashToken(token)),
+      season: () => sequencer.season,
     },
   );
   const { feed } = stream;
-  const { onApplied } = hooks;
-  const listener: StateListener =
-    onApplied === undefined
-      ? feed
-      : {
-          onReady: (state) => {
-            feed.onReady(state);
-          },
-          onApplied: (commands: readonly AppliedCommand[], committedAt) => {
-            onApplied(commands, committedAt);
-            feed.onApplied(commands);
-          },
-          onLost: () => {
-            feed.onLost();
-          },
-        };
-  let running: Sequencer;
-  try {
-    running = await Sequencer.start({
-      ...config,
-      listener,
-      logger: app.log,
-      onFatal: (error) => {
-        app.log.fatal({ err: error }, 'The state cannot be trusted');
-        hooks.onFatal(error);
-      },
-    });
-  } catch (error) {
-    await stream.close();
-    throw error;
-  }
-  sequencer = running;
+  const listener: StateListener = {
+    onReady: (state) => {
+      feed.onReady(state);
+    },
+    onApplied: (commands: readonly AppliedCommand[], committedAt) => {
+      hooks.onApplied?.(commands, committedAt);
+      feed.onApplied(commands);
+    },
+    onLost: () => {
+      feed.onLost();
+    },
+    onWaking: (isWaking) => {
+      stream.setWaking(isWaking);
+    },
+  };
+  const sequencer = new Sequencer({
+    ...config,
+    listener,
+    logger: app.log,
+    onFatal: (error) => {
+      app.log.fatal({ err: error }, 'The state cannot be trusted');
+      hooks.onFatal(error);
+    },
+  });
 
   let url: string;
   try {
-    registerRoutes(app, running, limits, config);
+    registerRoutes(app, sequencer, limits, () => feed.isReady, config);
     registerWebApp(app, webApp);
     url = await app.listen({ host: config.host, port: config.port });
+    app.log.info({ url }, 'Listening');
+    await sequencer.start();
   } catch (error) {
     await stream.close();
-    await running.close();
+    app.server.closeAllConnections();
+    await app.close();
     throw error;
   }
   app.log.info({ url }, 'Ready');
@@ -94,7 +86,7 @@ export async function startServer(config: Config, hooks: ServerHooks): Promise<R
     url,
     hasWebApp: webApp.length > 0,
     async close() {
-      running.stopAccepting();
+      sequencer.stopAccepting();
       // Keep-alive connections become idle only after their last response.
       const closeIdle = setInterval(() => {
         app.server.closeIdleConnections();
@@ -102,13 +94,13 @@ export async function startServer(config: Config, hooks: ServerHooks): Promise<R
       try {
         const closed = app.close();
         // Clients still receive the results of the last commands.
-        await running.drained();
+        await sequencer.drained();
         await new Promise((resolve) => setImmediate(resolve));
         await stream.close();
         await closed;
       } finally {
         clearInterval(closeIdle);
-        await running.close();
+        await sequencer.close();
       }
       app.log.info('Stopped');
     },

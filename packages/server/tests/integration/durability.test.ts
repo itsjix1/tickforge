@@ -161,7 +161,7 @@ describe('command log', () => {
        FROM generate_series(1, 10001) AS n`,
     );
     const { url } = await startTestServer(databaseUrl);
-    expect((await call(url, 'GET', '/health')).body).toEqual({
+    expect((await call(url, 'GET', '/health')).body).toMatchObject({
       status: 'ok',
       lastSequence: 10_001,
     });

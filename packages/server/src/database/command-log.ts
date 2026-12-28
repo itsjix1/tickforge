@@ -10,11 +10,15 @@ import {
   type LogEntry,
 } from '../log-format.ts';
 import type { SeasonRecord } from '../seasons.ts';
+import type { ServerState } from '../state.ts';
 import { migrate } from './migrations.ts';
 
 /** Identifies the writer lock. PostgreSQL scopes it to the current database. */
 const LOCK_KEY = 7_305_118_264;
-const LOCK_RETRY_MS = 100;
+const MIN_LOCK_RETRY_MS = 100;
+const MAX_LOCK_RETRY_MS = 1_000;
+/** How much later than this server PostgreSQL itself ends an idle session. */
+const SESSION_GRACE_MS = 60_000;
 const PAGE_SIZE = 5_000;
 /** Small enough that commands hardly wait for a deletion. */
 const DELETE_SIZE = 2_000;
@@ -23,7 +27,11 @@ const CLOSE_TIMEOUT_MS = 2_000;
 
 export interface CommandLogOptions {
   readonly databaseUrl: string;
+  /** Encrypts the connection and verifies the certificate and the host name. */
+  readonly databaseTls: boolean;
   readonly databaseTimeoutMs: number;
+  /** Time without commands after which the connection is closed, or zero for never. */
+  readonly databaseIdleMs: number;
   readonly lockTimeoutMs: number;
   readonly logger: FastifyBaseLogger;
 }
@@ -70,10 +78,14 @@ export class CommandLog {
     });
   }
 
-  /** Connects, becomes the only writer and brings the schema up to date. */
-  static async open(options: CommandLogOptions): Promise<CommandLog> {
+  /**
+   * Connects, becomes the only writer and brings the schema up to date.
+   * `onLocked` is called if another instance is the writer and must stop first.
+   */
+  static async open(options: CommandLogOptions, onLocked?: () => void): Promise<CommandLog> {
     const client = new Client({
       connectionString: options.databaseUrl,
+      ssl: options.databaseTls,
       application_name: 'tickforge',
       keepAlive: true,
       connectionTimeoutMillis: options.databaseTimeoutMs,
@@ -82,7 +94,8 @@ export class CommandLog {
     const log = new CommandLog(client);
     try {
       await client.connect();
-      await log.#acquireLock(options.lockTimeoutMs);
+      await log.#limitIdleTime(options.databaseIdleMs);
+      await log.#acquireLock(options.lockTimeoutMs, onLocked);
       await log.#requireDurableCommits(options.logger);
       const applied = await migrate(client);
       if (applied.length > 0) {
@@ -199,6 +212,35 @@ export class CommandLog {
     }
   }
 
+  /**
+   * True if everything in the state is also in the log, which can hold more.
+   *
+   * Entries can neither be changed nor deleted during a season. So it is enough that
+   * none is missing up to the last one of the state, and that this one is the same.
+   */
+  async contains(state: ServerState): Promise<boolean> {
+    const { originSequence, lastEntry } = state;
+    const [latest] = await this.finishedSeasons(1);
+    if ((latest?.lastSequence ?? 0) !== originSequence) {
+      return false; // Another season has begun.
+    }
+    if (lastEntry === null) {
+      return true;
+    }
+    const { rows } = await this.#client.query<LogRow & { readonly count: string }>(
+      `SELECT sequence, version, recorded_at_ms, payload,
+         (SELECT count(*) FROM command_log WHERE sequence > $1 AND sequence <= $2) AS count
+       FROM command_log WHERE sequence = $2`,
+      [originSequence, lastEntry.sequence],
+    );
+    const [row] = rows;
+    return (
+      row !== undefined &&
+      Number(row.count) === lastEntry.sequence - originSequence &&
+      isSameEntry(decodeRow(row), lastEntry)
+    );
+  }
+
   /** Reads the log after the given sequence in order. */
   async *read(after: number): AsyncGenerator<LogEntry, void> {
     let last = after;
@@ -246,9 +288,21 @@ export class CommandLog {
     this.#lossHandler?.(error);
   }
 
-  async #acquireLock(timeoutMs: number): Promise<void> {
+  /**
+   * If this computer disappears without a word, its session and the lock would stay
+   * until PostgreSQL notices. This makes PostgreSQL end an idle session by itself.
+   */
+  async #limitIdleTime(idleMs: number): Promise<void> {
+    if (idleMs > 0) {
+      await this.#client.query(`SELECT set_config('idle_session_timeout', $1, false)`, [
+        String(idleMs + SESSION_GRACE_MS),
+      ]);
+    }
+  }
+
+  async #acquireLock(timeoutMs: number, onLocked?: () => void): Promise<void> {
     const deadline = performance.now() + timeoutMs;
-    for (;;) {
+    for (let retryMs = MIN_LOCK_RETRY_MS; ; retryMs = Math.min(2 * retryMs, MAX_LOCK_RETRY_MS)) {
       const { rows } = await this.#client.query<{ locked: boolean }>(
         'SELECT pg_try_advisory_lock($1) AS locked',
         [LOCK_KEY],
@@ -259,7 +313,8 @@ export class CommandLog {
       if (performance.now() >= deadline) {
         throw new Error('Another server instance is using this database');
       }
-      await sleep(LOCK_RETRY_MS);
+      onLocked?.();
+      await sleep(retryMs);
     }
   }
 
@@ -276,6 +331,11 @@ export class CommandLog {
     }
   }
 }
+
+const isSameEntry = (a: LogEntry, b: LogEntry) =>
+  a.sequence === b.sequence &&
+  a.timestamp === b.timestamp &&
+  encodeCommand(a.command) === encodeCommand(b.command);
 
 function decodeRow(row: LogRow): LogEntry {
   const sequence = Number(row.sequence);

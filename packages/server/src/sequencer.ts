@@ -30,8 +30,21 @@ const SEASON_POLL_MS = 100;
 /** Pause after a season could not be ended, in which the old one continues. */
 const SEASON_RETRY_MS = 10_000;
 
+/** A database that wakes up faster than this is not worth a message to anyone. */
+const WAKING_NOTICE_MS = 300;
+
 export type SequencerStatus =
+  | 'starting'
+  /** Ready to take over, but another instance is still the writer. */
+  | 'standby'
   | 'running'
+  /**
+   * There is no connection to the database, because nobody needs one. The state is
+   * complete, and the next command connects again.
+   */
+  | 'asleep'
+  /** Commands wait for the connection. The state is still complete. */
+  | 'waking'
   | 'recovering'
   /** A new season begins. The old state can still be read. */
   | 'resetting'
@@ -52,7 +65,19 @@ export interface StateListener {
   onApplied(commands: readonly AppliedCommand[], committedAt: number): void;
   /** The state is no longer valid. `onReady` follows if there is a new one. */
   onLost(): void;
+  /** Commands have to wait for the database to wake up, or no longer. Can repeat itself. */
+  onWaking?(isWaking: boolean): void;
 }
+
+const WITH_STATE: readonly SequencerStatus[] = [
+  'running',
+  'asleep',
+  'waking',
+  'resetting',
+  'stopping',
+];
+const ACCEPTING: readonly SequencerStatus[] = ['running', 'asleep', 'waking'];
+const STARTING: readonly SequencerStatus[] = ['starting', 'standby'];
 
 export interface SequencerOptions extends CommandLogOptions, SeasonOptions {
   readonly maxQueue: number;
@@ -83,8 +108,13 @@ interface Submission {
  * committed to the log in one transaction and only then applied and answered.
  * Commands that arrive during a commit form the next batch.
  *
- * If a commit fails or its outcome is unknown, the state in memory is thrown
- * away and rebuilt from the log. Commands are refused in the meantime.
+ * If a commit fails or its outcome is unknown, commands are refused until there is a
+ * new connection. The state in memory contains only confirmed commits, so it is
+ * compared with the log and continued from there. If they differ, it is thrown away
+ * and rebuilt from the beginning of the season.
+ *
+ * A connection that ends while nothing is in progress is no failure. Hosted databases
+ * suspend themselves that way. The next command connects again and waits for it.
  *
  * A season ends between two batches. Its result and the beginning of the next one
  * are committed together, and the entries of the old season are deleted later. So
@@ -93,28 +123,31 @@ interface Submission {
 export class Sequencer {
   readonly #options: SequencerOptions;
   readonly #abortBackoff = new AbortController();
-  #status: SequencerStatus = 'running';
+  #status: SequencerStatus = 'starting';
   #log: CommandLog | null = null;
   #state = new ServerState();
+  #isLoaded = false;
+  /** Last sequence that the listener knows, or `null` if it has no state. */
+  #shownSequence: number | null = null;
   #queue: Submission[] = [];
   #inFlight = 0;
   #isDraining = false;
   #drained: Promise<void> = Promise.resolve();
   #recovery: Promise<void> | null = null;
+  #closed: Promise<void> = Promise.resolve();
+  #idleTimer: NodeJS.Timeout | undefined;
   #loadedAt = Date.now();
   #finishedSeasons: readonly SeasonRecord[] = [];
   #seasonTimer: NodeJS.Timeout | undefined;
   #nextSeasonAttempt = 0;
 
-  private constructor(options: SequencerOptions) {
+  constructor(options: SequencerOptions) {
     this.#options = options;
   }
 
   /** Resolves once the state has been rebuilt and commands are accepted. */
-  static async start(options: SequencerOptions): Promise<Sequencer> {
-    const sequencer = new Sequencer(options);
-    await sequencer.#load();
-    return sequencer;
+  start(): Promise<void> {
+    return this.#load(this.#options.lockTimeoutMs);
   }
 
   get status(): SequencerStatus {
@@ -123,7 +156,7 @@ export class Sequencer {
 
   /** The current state, for reading. It contains committed commands only. */
   get state(): ServerState {
-    if (!['running', 'stopping', 'resetting'].includes(this.#status)) {
+    if (!this.#isLoaded || !WITH_STATE.includes(this.#status)) {
       throw unavailable();
     }
     return this.#state;
@@ -147,7 +180,7 @@ export class Sequencer {
   }
 
   submit(command: LogCommand): Promise<SubmitResult> {
-    if (this.#status !== 'running') {
+    if (!ACCEPTING.includes(this.#status)) {
       return Promise.reject(unavailable());
     }
     if (this.#queue.length + this.#inFlight >= this.#options.maxQueue) {
@@ -161,7 +194,7 @@ export class Sequencer {
 
   /** Refuses new commands. Those already accepted are still completed. */
   stopAccepting(): void {
-    if (['running', 'recovering', 'resetting'].includes(this.#status)) {
+    if (!['stopping', 'stopped', 'failed'].includes(this.#status)) {
       this.#status = 'stopping';
       this.#abortBackoff.abort();
     }
@@ -177,6 +210,8 @@ export class Sequencer {
     clearTimeout(this.#seasonTimer);
     await this.#recovery;
     await this.#drained;
+    clearTimeout(this.#idleTimer);
+    await this.#closed;
     await this.#log?.close();
     this.#log = null;
     if (this.#status === 'stopping') {
@@ -192,13 +227,18 @@ export class Sequencer {
   }
 
   async #drain(): Promise<void> {
-    while (this.#log !== null) {
-      if (this.#isSeasonOver()) {
-        await this.#changeSeason(this.#log, this.#state);
+    for (;;) {
+      const isSeasonOver = this.#isSeasonOver();
+      if (!isSeasonOver && this.#queue.length === 0) {
+        break;
+      }
+      if (this.#log === null) {
+        await this.#wake();
         continue;
       }
-      if (this.#queue.length === 0) {
-        break;
+      if (isSeasonOver) {
+        await this.#changeSeason(this.#log, this.#state);
+        continue;
       }
       const batch = this.#queue.splice(0, MAX_BATCH_SIZE);
       this.#inFlight = batch.length;
@@ -206,6 +246,63 @@ export class Sequencer {
       this.#inFlight = 0;
     }
     this.#isDraining = false;
+    this.#sleepLater();
+  }
+
+  /** Closes the connection if nothing happens for a while. */
+  #sleepLater(): void {
+    clearTimeout(this.#idleTimer);
+    const { databaseIdleMs, logger } = this.#options;
+    const log = this.#log;
+    if (databaseIdleMs === 0 || log === null) {
+      return;
+    }
+    this.#idleTimer = setTimeout(() => {
+      if (this.#log === log && this.#status === 'running' && !this.#isDraining) {
+        this.#log = null;
+        this.#status = 'asleep';
+        this.#closed = log.close();
+        logger.info('Closed the idle database connection');
+      }
+    }, databaseIdleMs);
+  }
+
+  /**
+   * Connects again for the commands that wait. If that takes too long they are
+   * refused, and the recovery goes on without them.
+   */
+  async #wake(): Promise<void> {
+    const { databaseTimeoutMs, lockTimeoutMs, listener, logger } = this.#options;
+    if (this.#status === 'asleep') {
+      this.#status = 'waking';
+    }
+    const notice = setTimeout(() => {
+      listener?.onWaking?.(true);
+    }, WAKING_NOTICE_MS);
+    const deadline = performance.now() + databaseTimeoutMs;
+    try {
+      await this.#closed;
+      for (let backoff = MIN_BACKOFF_MS; ; backoff *= 2) {
+        try {
+          await this.#load(Math.min(lockTimeoutMs, databaseTimeoutMs));
+          return;
+        } catch (error) {
+          if (isUnusable(error)) {
+            this.#fail(error);
+            return;
+          }
+          if (performance.now() + backoff > deadline) {
+            this.#lose(error);
+            return;
+          }
+          logger.warn({ err: error, retryInMs: backoff }, 'The database did not wake up yet');
+          await sleep(backoff);
+        }
+      }
+    } finally {
+      clearTimeout(notice);
+      listener?.onWaking?.(false);
+    }
   }
 
   async #process(
@@ -268,7 +365,7 @@ export class Sequencer {
       return;
     }
     // After a loss of the log, the listener is already waiting for new state.
-    if (applied.length > 0 && this.#log === log) {
+    if (applied.length > 0 && this.#shownSequence !== null) {
       this.#notify(applied, committedAt, state);
     }
   }
@@ -281,11 +378,14 @@ export class Sequencer {
   }
 
   #isSeasonOver(): boolean {
-    return this.#status === 'running' && Date.now() >= this.#seasonDueAt();
+    return (
+      (this.#status === 'running' || this.#status === 'asleep') &&
+      Date.now() >= this.#seasonDueAt()
+    );
   }
 
   async #changeSeason(log: CommandLog, state: ServerState): Promise<void> {
-    const { logger, listener, demoCash, demoAsset } = this.#options;
+    const { logger, demoCash, demoAsset } = this.#options;
     this.#status = 'resetting';
     this.#refuseQueue();
 
@@ -320,8 +420,8 @@ export class Sequencer {
     this.#finishedSeasons = [finished, ...this.#finishedSeasons].slice(0, KEPT_SEASONS);
     this.#endReset();
     logger.info({ season: next.seasonNumber, accounts: entries.length }, 'Started a new season');
-    listener?.onLost();
-    listener?.onReady(next);
+    this.#showLost();
+    this.#show(next);
     void this.#deleteOldEntries(log);
   }
 
@@ -356,8 +456,11 @@ export class Sequencer {
   #watchSeason(): void {
     clearTimeout(this.#seasonTimer);
     const { seasonLengthMs, seasonMaxCommands } = this.#options;
-    if (this.#status !== 'running' || (seasonLengthMs === 0 && seasonMaxCommands === 0)) {
-      return; // Recovery starts to watch again.
+    if (
+      (this.#status !== 'running' && this.#status !== 'asleep') ||
+      (seasonLengthMs === 0 && seasonMaxCommands === 0)
+    ) {
+      return; // The next connection starts to watch again.
     }
     if (this.#isSeasonOver()) {
       this.#startDraining();
@@ -372,15 +475,28 @@ export class Sequencer {
     );
   }
 
+  #show(state: ServerState): void {
+    this.#shownSequence = state.exchange.lastSequence;
+    this.#options.listener?.onReady(state);
+  }
+
+  #showLost(): void {
+    if (this.#shownSequence !== null) {
+      this.#shownSequence = null;
+      this.#options.listener?.onLost();
+    }
+  }
+
   /** A failing listener must not affect commands, so it starts over instead. */
   #notify(applied: readonly AppliedCommand[], committedAt: number, state: ServerState): void {
     const { listener, logger } = this.#options;
     try {
+      this.#shownSequence = state.exchange.lastSequence;
       listener?.onApplied(applied, committedAt);
     } catch (error) {
       logger.error({ err: error }, 'Publishing failed');
-      listener?.onLost();
-      listener?.onReady(state);
+      this.#showLost();
+      this.#show(state);
     }
   }
 
@@ -390,10 +506,20 @@ export class Sequencer {
     }
     this.#log = null;
     log.abandon();
+    if (this.#status === 'running' && !this.#isDraining) {
+      this.#status = 'asleep';
+      this.#options.logger.info('The idle database connection was closed');
+      return;
+    }
+    this.#lose(error);
+  }
+
+  /** Refuses commands until the log can be used again. */
+  #lose(error: unknown): void {
     this.#refuseQueue();
-    this.#options.listener?.onLost();
+    this.#showLost();
     this.#options.logger.error({ err: error }, 'Lost the command log');
-    if (this.#status === 'running' || this.#status === 'resetting') {
+    if (['running', 'waking', 'resetting'].includes(this.#status)) {
       this.#status = 'recovering';
       this.#recovery = this.#recover();
     }
@@ -403,10 +529,10 @@ export class Sequencer {
     let backoff = MIN_BACKOFF_MS;
     while (this.#status === 'recovering') {
       try {
-        await this.#load();
+        await this.#load(this.#options.lockTimeoutMs);
         return;
       } catch (error) {
-        if (error instanceof CorruptLogError || error instanceof InvariantError) {
+        if (isUnusable(error)) {
           this.#fail(error);
           return;
         }
@@ -419,18 +545,33 @@ export class Sequencer {
     }
   }
 
-  /** Opens the log and rebuilds the state from the first entry of the season. */
-  async #load(): Promise<void> {
+  /**
+   * Opens the log and brings the state up to its end. A state that is already in
+   * memory continues where it stands, if the log confirms it. Otherwise it is rebuilt
+   * from the first entry of the season.
+   */
+  async #load(lockTimeoutMs: number): Promise<void> {
+    const { logger } = this.#options;
     const start = performance.now();
-    const log = await CommandLog.open(this.#options);
+    const log = await CommandLog.open({ ...this.#options, lockTimeoutMs }, () => {
+      if (this.#status === 'starting') {
+        this.#status = 'standby';
+        logger.info('Waiting for another instance to stop');
+      }
+    });
     let finished: SeasonRecord[];
-    let state: ServerState;
+    let state = this.#state;
+    let isContinued: boolean;
+    let commands = 0;
     try {
+      isContinued = this.#isLoaded && (await log.contains(state));
       finished = await log.finishedSeasons(KEPT_SEASONS);
-      const [previous] = finished;
-      state = new ServerState(previous);
-      for await (const entry of log.read(previous?.lastSequence ?? 0)) {
+      if (!isContinued) {
+        state = new ServerState(finished[0]);
+      }
+      for await (const entry of log.read(state.exchange.lastSequence)) {
         state.apply(entry);
+        commands += 1;
       }
     } catch (error) {
       log.abandon();
@@ -440,24 +581,36 @@ export class Sequencer {
     this.#log = log;
     this.#state = state;
     this.#finishedSeasons = finished;
-    this.#loadedAt = Date.now();
-    if (this.#status === 'recovering') {
+    if (!isContinued) {
+      this.#loadedAt = Date.now();
+    }
+    this.#isLoaded = true;
+    if (
+      this.#status === 'recovering' ||
+      this.#status === 'waking' ||
+      STARTING.includes(this.#status)
+    ) {
       this.#status = 'running';
     }
-    this.#options.listener?.onReady(state);
+    // Whoever watched the same state all the time has missed nothing.
+    if (!isContinued || this.#shownSequence !== state.exchange.lastSequence) {
+      this.#showLost();
+      this.#show(state);
+    }
     log.onLoss((error) => {
       this.#handleLogFailure(log, error);
     });
-    this.#options.logger.info(
+    logger.info(
       {
         season: state.seasonNumber,
-        commands: state.exchange.lastSequence - (finished[0]?.lastSequence ?? 0),
+        commands,
         durationMs: Math.round(performance.now() - start),
       },
-      'Rebuilt state from the command log',
+      isContinued ? 'Continued with the command log' : 'Rebuilt state from the command log',
     );
     void this.#deleteOldEntries(log);
     this.#watchSeason();
+    this.#sleepLater();
   }
 
   #fail(error: unknown): void {
@@ -465,7 +618,7 @@ export class Sequencer {
     this.#log?.abandon();
     this.#log = null;
     this.#refuseQueue();
-    this.#options.listener?.onLost();
+    this.#showLost();
     this.#options.onFatal(error);
   }
 
@@ -475,6 +628,10 @@ export class Sequencer {
     }
   }
 }
+
+/** True if connecting again cannot help. */
+const isUnusable = (error: unknown) =>
+  error instanceof CorruptLogError || error instanceof InvariantError;
 
 /** Answers an order whose client order ID is already taken. */
 function answerRepeat({ command, resolve, reject }: Submission, state: ServerState): void {

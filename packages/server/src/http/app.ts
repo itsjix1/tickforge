@@ -117,6 +117,7 @@ export function registerRoutes(
   app: FastifyInstance,
   sequencer: Sequencer,
   limits: ClientLimits,
+  isStreamReady: () => boolean,
   { demoCash, demoAsset }: Pick<Config, 'demoCash' | 'demoAsset'>,
 ): void {
   let hasWarned = false;
@@ -134,9 +135,19 @@ export function registerRoutes(
 
   app.get(HEALTH_PATH, (_request, reply) => {
     const { status } = sequencer;
-    return status === 'running'
-      ? { status: 'ok', lastSequence: sequencer.state.exchange.lastSequence }
-      : reply.code(503).send({ status });
+    switch (status) {
+      case 'running':
+      case 'asleep':
+      case 'waking': {
+        const database = status === 'running' ? 'connected' : status;
+        return { status: 'ok', database, lastSequence: sequencer.state.exchange.lastSequence };
+      }
+      case 'standby':
+        // The other instance is stopped only after this one is reported as healthy.
+        return { status };
+      default:
+        return reply.code(503).send({ status });
+    }
   });
 
   app.get<{ Querystring: { levels?: string } }>(
@@ -248,6 +259,9 @@ export function registerRoutes(
   // Browsers do not tell a page why a WebSocket was refused. It can ask here.
   app.get(STREAM_PATH, (request, reply) => {
     limits.checkConnection(request.raw);
+    if (!isStreamReady()) {
+      throw unavailable();
+    }
     void reply.header('upgrade', 'websocket');
     throw new ApiError(426, 'UPGRADE_REQUIRED', 'Connect with the WebSocket protocol');
   });

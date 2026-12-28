@@ -64,12 +64,13 @@ pooler in transaction mode does not support the session lock described below.
 
 | Variable              |     Default | Meaning                                                  |
 | --------------------- | ----------: | -------------------------------------------------------- |
-| `DATABASE_URL`        |    required | PostgreSQL connection URL                                |
+| `DATABASE_URL`        |    required | PostgreSQL connection URL. A connection to another computer is always encrypted, and its certificate is verified, unless it has `sslmode=disable`. |
 | `HOST`                | `127.0.0.1` | Address to listen on                                     |
 | `PORT`                |      `3000` | Port to listen on; `0` picks a free one                  |
 | `LOG_LEVEL`           |      `info` | `fatal`, `error`, `warn`, `info`, `debug`, `trace`, `silent` |
 | `MAX_QUEUE`           |      `5000` | Commands in progress before new ones get a 503           |
 | `DATABASE_TIMEOUT_MS` |     `10000` | Time after which a commit counts as unknown              |
+| `DATABASE_IDLE_MS`    |         `0` | Closes the database connection after this long without commands; zero keeps it |
 | `LOCK_TIMEOUT_MS`     |     `10000` | Time to wait for another instance to stop                |
 | `DEMO_CASH`           |   `1000000` | Opening cash of a demo account                           |
 | `DEMO_ASSET`          |     `10000` | Opening asset balance of a demo account                  |
@@ -115,7 +116,7 @@ Bodies and responses are JSON. Endpoints marked with a key need the header
 | `GET /v1/seasons`           |     | The current season and the 20 latest finished ones            |
 | `GET /v1/seasons/:number`   |     | Final leaderboard of one of these finished seasons            |
 | `GET /v1/stream`            |     | WebSocket stream, see below                                   |
-| `GET /health`               |     | 200 when commands are accepted, otherwise 503                 |
+| `GET /health`               |     | 200 when commands are accepted or another instance has to stop first, otherwise 503 |
 
 ```sh
 curl -X POST http://127.0.0.1:3000/v1/accounts
@@ -377,14 +378,22 @@ changing the past.
    PostgreSQL has confirmed the commit are the commands applied and answered.
    Commands that arrive in the meantime form the next batch.
 3. **Never guess.** If a commit fails, times out or loses its connection, waiting
-   clients get a 503, the state in memory is discarded and the log is replayed.
+   clients get a 503. After a new connection the state in memory, which holds only
+   confirmed commits, is compared with the log and continued from there. If the two
+   differ, it is discarded and the log is replayed.
 4. **One writer.** The connection that writes also holds a PostgreSQL advisory
    lock. Without the lock there is no connection to write with. Once a new
    connection has the lock, the old session has ended, so an uncertain commit is
    either visible in the log or will never be.
-5. **Startup.** The server listens only after the log of the season has been replayed. It
-   refuses to start on a gap, an unknown version or a malformed row.
-6. **Shutdown.** On Ctrl+C or `SIGTERM` the server refuses new commands, completes
+5. **Sleep.** A hosted database may suspend itself and end an idle connection. That is
+   no failure: market data stays available from memory, and nothing keeps the database
+   awake. The next command connects again, takes the lock, compares the state with the
+   log and is then executed. Clients are told if that takes longer than 300 ms.
+6. **Startup.** The server listens at once, but answers with 503 until the log of the
+   season has been replayed. It refuses to start on a gap, an unknown version or a
+   malformed row. If another instance still holds the lock it waits, and reports itself
+   as healthy, so that a host can start the new instance before it stops the old one.
+7. **Shutdown.** On Ctrl+C or `SIGTERM` the server refuses new commands, completes
    the accepted ones, answers them and releases the lock.
 
 **A new season** begins in one transaction. It stores the final leaderboard together with

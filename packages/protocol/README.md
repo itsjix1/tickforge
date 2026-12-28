@@ -39,7 +39,15 @@ Refused upgrades are answered with the error format of the HTTP API:
 |    503 | `TOO_MANY_CONNECTIONS` | The limit of the server is reached         |
 
 Browsers hide this answer from web pages. A page can send a plain `GET` to the same
-address: it answers 429 with `Retry-After` while the limit is reached, otherwise 426.
+address: it answers 429 with `Retry-After` while the limit is reached, 503 while the
+server is not ready, and otherwise 426.
+
+If the server's database was suspended, commands wait until it is awake. The server says
+so if it takes longer than 300 ms, and again when it is over. Market data stays valid.
+
+```json
+{"type":"waking","isWaking":true}
+```
 
 ## Channels
 

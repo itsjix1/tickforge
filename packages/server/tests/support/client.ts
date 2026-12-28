@@ -81,7 +81,10 @@ export async function expectSameState(
   const get = async (path: string, token?: string) =>
     (await call(url, 'GET', path, token === undefined ? {} : { token })).body;
 
-  expect(await get('/health')).toEqual({ status: 'ok', lastSequence: exchange.lastSequence });
+  expect(await get('/health')).toMatchObject({
+    status: 'ok',
+    lastSequence: exchange.lastSequence,
+  });
   expect(await get('/v1/book?levels=100')).toEqual(exchange.depth(100));
   expect(await get('/v1/trades?limit=1000')).toEqual({ trades: exchange.recentTrades(1_000) });
   for (const { accountId, token } of accounts) {

@@ -30,6 +30,8 @@ export interface SeasonOrigin extends ExchangeOrigin {
  */
 export class ServerState {
   readonly seasonNumber: number;
+  /** Sequence of the last entry before this season. */
+  readonly originSequence: number;
   readonly exchange: Exchange;
   readonly candles: Readonly<Record<CandleInterval, CandleSeries>> = {
     '1m': new CandleSeries('1m'),
@@ -43,10 +45,12 @@ export class ServerState {
   #lastPrice: number | null = null;
   #startedAt: number | null;
   #commandCount = 0;
+  #lastEntry: LogEntry | null = null;
 
   /** Without an earlier season, the first command is the beginning. */
   constructor(previous: SeasonOrigin | null = null) {
     this.seasonNumber = previous === null ? 1 : previous.number + 1;
+    this.originSequence = previous?.lastSequence ?? 0;
     this.exchange = new Exchange(undefined, previous ?? undefined);
     this.#startedAt = previous?.endedAt ?? null;
   }
@@ -61,7 +65,18 @@ export class ServerState {
     return this.#commandCount;
   }
 
+  /** The newest entry of this season that is part of the state. */
+  get lastEntry(): LogEntry | null {
+    return this.#lastEntry;
+  }
+
   apply(entry: LogEntry): ServerOutcome {
+    const outcome = this.#apply(entry);
+    this.#lastEntry = entry;
+    return outcome;
+  }
+
+  #apply(entry: LogEntry): ServerOutcome {
     const { sequence, timestamp, command } = entry;
     this.#startedAt ??= timestamp;
     if (command.type === 'restoreAccount') {

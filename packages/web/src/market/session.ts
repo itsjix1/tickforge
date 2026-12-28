@@ -57,6 +57,8 @@ export class MarketSession {
   readonly http: HttpClient;
   readonly desk: OrderDesk;
   readonly status = new Slice<StreamStatus>('connecting');
+  /** Connected, but orders wait until the database of the market is awake. */
+  readonly isWaking = new Slice(false);
   readonly book = new Slice<Book | null>(null);
   /** Newest first. */
   readonly trades = new Slice<readonly Trade[] | null>(null);
@@ -102,9 +104,13 @@ export class MarketSession {
       handlers: {
         onStatus: (status) => {
           this.status.set(status);
+          this.isWaking.set(false);
           if (status === 'unauthorized') {
             events.onUnauthorized();
           }
+        },
+        onWaking: (isWaking) => {
+          this.isWaking.set(isWaking);
         },
         onSeason: ({ season, time, isNew }) => {
           this.season.set({ ...season, offsetMs: time - Date.now() });

@@ -435,6 +435,13 @@ describe('a refused connection', () => {
     expect(attempts()).toBe(1);
   });
 
+  it.each([503, 502, 200])('means that the market wakes up, if the answer is %i', async (status) => {
+    const { statuses, attempts } = await refuse(new Response('Loading', { status }));
+    expect(statuses).toEqual(['connecting', 'disconnected', 'waking']);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(attempts()).toBe(1);
+  });
+
   it('uses the normal backoff for any other reason', async () => {
     const { statuses, attempts } = await refuse(new Response('{}', { status: 426 }));
     expect(statuses).toEqual(['connecting', 'disconnected']);

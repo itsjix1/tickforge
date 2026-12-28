@@ -28,6 +28,7 @@ export const en = {
     ],
     start: 'Start with a demo account',
     starting: 'Opening your account',
+    waking: 'The market is waking up. Your account opens by itself in a moment.',
     preview: 'The market right now',
     disclaimer:
       'Fake money only. Prices are simulated and unrelated to any real market. This is not financial advice.',
@@ -44,6 +45,8 @@ export const en = {
     connected: 'Live',
     disconnected: 'Reconnecting',
     limited: 'Waiting',
+    waking: 'Waking up',
+    wakingLong: 'The market is waking up. This takes a moment, and orders wait until it is ready.',
     limitedLong:
       'There are too many connections from your network. We will try again in a moment.',
     unauthorized: 'Signed out',

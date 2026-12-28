@@ -408,13 +408,18 @@ describe('connections', () => {
   it('are closed with a clear code on recovery and on shutdown', async () => {
     const proxy = await DatabaseProxy.start(await createDatabase());
     const server = await startTestServer(proxy.url);
+    const account = await openAccount(server.url);
     const before = await (await StreamProbe.open(server.url)).subscribe({ channel: 'book' });
+    proxy.holdResponses();
+    const uncertain = placeOrder(server.url, account, limit('buy', 4, 5));
+    await sleep(100);
     proxy.cut();
+    expect((await uncertain).status).toBe(503);
     expect(await before.waitForClose()).toBe(CloseCode.RESTARTING);
 
     await waitUntilHealthy(server.url);
     const after = await (await StreamProbe.open(server.url)).subscribe({ channel: 'book' });
-    await placeOrder(server.url, await openAccount(server.url), limit('buy', 5, 5));
+    await placeOrder(server.url, account, limit('buy', 5, 5));
     await waitUntil('the update arrives', () => after.of('book').length === 2);
     await server.close();
     expect(await after.waitForClose()).toBe(CloseCode.GOING_AWAY);

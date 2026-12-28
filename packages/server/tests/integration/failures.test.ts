@@ -111,15 +111,14 @@ it('waits for a timed out commit to finish before it trusts the log', async () =
 });
 
 it('refuses everything while the database is away and resumes afterwards', async () => {
-  const { proxy, url, account } = await setup();
+  const { proxy, url, account } = await setup({ DATABASE_TIMEOUT_MS: '500' });
   proxy.refuseConnections(true);
   proxy.cut();
-  await waitUntil(
-    'the loss is noticed',
-    async () => (await call(url, 'GET', '/health')).status === 503,
-  );
 
+  // Nothing is wrong until somebody needs the database.
   const { token } = account;
+  await sleep(200);
+  expect((await call(url, 'GET', '/v1/account', { token })).status).toBe(200);
   for (const reply of [
     await placeOrder(url, account, order),
     await call(url, 'GET', '/v1/account', { token }),
@@ -128,6 +127,7 @@ it('refuses everything while the database is away and resumes afterwards', async
   ]) {
     expect([reply.status, errorCode(reply)]).toEqual([503, 'UNAVAILABLE']);
   }
+  expect((await call(url, 'GET', '/health')).status).toBe(503);
 
   proxy.refuseConnections(false);
   await waitUntilHealthy(url);
@@ -150,6 +150,7 @@ it('reports a fatal error if the log cannot be replayed during recovery', async 
   const { databaseUrl, proxy, server, url } = await setup();
   await query(databaseUrl, `INSERT INTO command_log VALUES (2, 1, 0, '{}')`);
   proxy.cut();
+  await call(url, 'POST', '/v1/accounts');
   await waitUntil('the error is reported', () => server.fatalErrors.length === 1);
   expect((await call(url, 'GET', '/health')).body).toEqual({ status: 'failed' });
 });

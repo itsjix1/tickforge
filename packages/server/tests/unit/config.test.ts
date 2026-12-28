@@ -15,9 +15,30 @@ describe('loadConfig', () => {
   });
 
   it.each([
+    ['db.example', '', true],
+    ['db.example', '?sslmode=require&channel_binding=require', true],
+    ['db.example', '?sslmode=verify-full&sslrootcert=system', true],
+    ['db.example', '?sslmode=disable', false],
+    ['127.0.0.1:5433', '', false],
+    ['localhost', '', false],
+    ['127.0.0.1', '?sslmode=verify-full', true],
+    ['127.evil.example', '', true],
+  ])('verifies the certificate of %s with "%s": %s', (host, query, databaseTls) => {
+    const databaseUrl = `postgresql://user:hunter2@${host}/app`;
+    expect(loadConfig({ DATABASE_URL: databaseUrl + query })).toMatchObject({
+      databaseUrl,
+      databaseTls,
+    });
+  });
+
+  it.each([
     [{}, 'DATABASE_URL'],
     [{ DATABASE_URL: 'mysql://user:hunter2@db.example/app' }, 'DATABASE_URL'],
     [{ DATABASE_URL: 'postgresql://user:hunter2@bad host/app' }, 'DATABASE_URL'],
+    [{ DATABASE_URL: `${DATABASE_URL}?sslmode=no-verify` }, 'sslmode=verify-full'],
+    [{ DATABASE_URL: `${DATABASE_URL}?sslmode=prefer` }, 'sslmode=verify-full'],
+    [{ DATABASE_URL: 'postgresql://user:hunter2@ep-a-1-pooler.db.example/app' }, 'direct'],
+    [{ DATABASE_URL, DATABASE_IDLE_MS: '-1' }, 'DATABASE_IDLE_MS'],
     [{ DATABASE_URL, PORT: '70000' }, 'PORT'],
     [{ DATABASE_URL, MAX_QUEUE: '0' }, 'MAX_QUEUE'],
     [{ DATABASE_URL, DEMO_CASH: '1.5' }, 'DEMO_CASH'],

@@ -1,10 +1,14 @@
+import { isIP } from 'node:net';
 import { parseProxies } from './client-address.ts';
 import type { LimitOptions } from './limits.ts';
 import type { SeasonOptions } from './seasons.ts';
 import type { StreamOptions } from './stream/stream-server.ts';
 
 export interface Config extends SeasonOptions {
+  /** Without parameters for TLS, which `databaseTls` replaces. */
   readonly databaseUrl: string;
+  /** Always with verification of the certificate and the host name. */
+  readonly databaseTls: boolean;
   readonly host: string;
   /** Zero picks a free port. */
   readonly port: number;
@@ -13,6 +17,8 @@ export interface Config extends SeasonOptions {
   readonly maxQueue: number;
   /** After this long without an answer, a commit counts as unknown. */
   readonly databaseTimeoutMs: number;
+  /** Closes the connection after this long without commands. Zero keeps it open. */
+  readonly databaseIdleMs: number;
   /** How long to wait at startup for another instance to release its lock. */
   readonly lockTimeoutMs: number;
   readonly demoCash: number;
@@ -38,21 +44,18 @@ export function loadConfig(env: Environment): Config {
     return value;
   };
 
-  const databaseUrl = env.DATABASE_URL ?? '';
-  if (!/^postgres(ql)?:\/\//.test(databaseUrl) || !URL.canParse(databaseUrl)) {
-    throw new Error('DATABASE_URL must be a postgresql:// connection URL');
-  }
   const logLevel = env.LOG_LEVEL ?? 'info';
   if (!LOG_LEVELS.includes(logLevel)) {
     throw new Error(`LOG_LEVEL must be one of ${LOG_LEVELS.join(', ')}`);
   }
   return {
-    databaseUrl,
+    ...parseDatabaseUrl(env.DATABASE_URL ?? ''),
     host: env.HOST ?? '127.0.0.1',
     port: integer('PORT', 3000, 0, 65_535),
     logLevel,
     maxQueue: integer('MAX_QUEUE', 5_000, 1, 1_000_000),
     databaseTimeoutMs: integer('DATABASE_TIMEOUT_MS', 10_000, 100, 600_000),
+    databaseIdleMs: integer('DATABASE_IDLE_MS', 0, 0, 86_400_000),
     lockTimeoutMs: integer('LOCK_TIMEOUT_MS', 10_000, 0, 600_000),
     demoCash: integer('DEMO_CASH', 1_000_000, 0, Number.MAX_SAFE_INTEGER),
     demoAsset: integer('DEMO_ASSET', 10_000, 0, Number.MAX_SAFE_INTEGER),
@@ -76,6 +79,49 @@ export function loadConfig(env: Environment): Config {
       trustedProxies: parseProxies(env.TRUSTED_PROXIES ?? ''),
     },
   };
+}
+
+const TLS_PARAMETERS = [
+  'ssl',
+  'sslmode',
+  'sslrootcert',
+  'sslcert',
+  'sslkey',
+  'sslnegotiation',
+  'uselibpqcompat',
+  'channel_binding',
+];
+
+/**
+ * A connection to another computer is encrypted, and its certificate and host name are
+ * verified, whatever the driver makes of `sslmode=require`. Only an explicit
+ * `sslmode=disable` switches that off, for a private network.
+ */
+function parseDatabaseUrl(text: string): Pick<Config, 'databaseUrl' | 'databaseTls'> {
+  if (!/^postgres(ql)?:\/\//.test(text) || !URL.canParse(text)) {
+    throw new Error('DATABASE_URL must be a postgresql:// connection URL');
+  }
+  const url = new URL(text);
+  const mode = url.searchParams.get('sslmode');
+  if (mode !== null && !['disable', 'require', 'verify-ca', 'verify-full'].includes(mode)) {
+    throw new Error('DATABASE_URL must have sslmode=verify-full, or disable in a private network');
+  }
+  if (/^[^.]+-pooler\./.test(url.hostname)) {
+    // In transaction mode the writer lock would not belong to this server alone.
+    throw new Error('DATABASE_URL must be the direct connection, not the one of the pooler');
+  }
+  for (const name of TLS_PARAMETERS) {
+    url.searchParams.delete(name);
+  }
+  return {
+    databaseUrl: url.href,
+    databaseTls: mode === null ? !isLoopback(url.hostname) : mode !== 'disable',
+  };
+}
+
+function isLoopback(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, '');
+  return host === '' || host === 'localhost' || host === '::1' || (isIP(host) === 4 && host.startsWith('127.'));
 }
 
 function parseOrigins(text: string): string[] {

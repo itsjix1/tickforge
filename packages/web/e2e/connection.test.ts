@@ -1,5 +1,64 @@
 import { StreamClient } from '@tickforge/client';
-import { expect, joinMarket, test } from './support/market.ts';
+import { Client } from 'pg';
+import { expect, joinMarket, test, type Market } from './support/market.ts';
+
+/** Keeps the server from its database, as if that took long to wake up. */
+async function delayDatabase(market: Market): Promise<() => Promise<void>> {
+  const client = new Client(market.databaseUrl);
+  await client.connect();
+  const lock = `SELECT classid, objid, pg_terminate_backend(pid)
+     FROM pg_locks WHERE locktype = 'advisory' AND granted
+     AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`;
+  const { rows } = await client.query<{ classid: string; objid: string }>(lock);
+  const [held] = rows;
+  if (held === undefined) {
+    throw new Error('The server holds no lock');
+  }
+  const key = (BigInt(held.classid) << 32n) | BigInt(held.objid);
+  await client.query('SELECT pg_advisory_lock($1::bigint)', [String(key)]);
+  return () => client.end();
+}
+
+const WAKING = 'The market is waking up. This takes a moment, and orders wait until it is ready.';
+
+test('shows that the market wakes up while an order waits for the database', async ({
+  page,
+  market,
+}) => {
+  await joinMarket(page, market.url);
+  const form = page.getByRole('region', { name: 'Place an order' });
+  const release = await delayDatabase(market);
+  // Nobody has to know about it before an order is placed.
+  await page.waitForTimeout(500);
+  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+
+  await form.getByLabel('Price').fill('98.00');
+  await form.getByLabel('Quantity').fill('10');
+  await form.getByRole('button', { name: 'Place buy order' }).click();
+  await expect(page.getByText(WAKING)).toBeVisible();
+  await expect(page.getByText('Waking up', { exact: true })).toBeVisible();
+  await release();
+  await expect(form.getByText('Order placed: 10 at 98.00')).toBeVisible();
+  await expect(page.getByText(WAKING)).toBeHidden();
+  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Open orders 1' })).toBeVisible();
+});
+
+test('opens an account by itself once the market is ready', async ({ page, market }) => {
+  const release = await delayDatabase(market);
+  await market.kill();
+  const starting = market.start();
+  await expect(async () => {
+    await page.goto(market.url);
+  }).toPass();
+  await page.getByRole('button', { name: 'Start with a demo account' }).click();
+  await expect(page.getByText('The market is waking up. Your account opens by itself')).toBeVisible();
+  await release();
+  await starting;
+  await page.getByRole('button', { name: 'Skip tour' }).click();
+  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+  expect(await market.query('SELECT sequence FROM command_log')).toHaveLength(1);
+});
 
 test('recovers from a crash of the server', async ({ page, market }) => {
   const trader = await market.openTrader();

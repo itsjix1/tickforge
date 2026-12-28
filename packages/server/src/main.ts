@@ -1,5 +1,5 @@
 import { loadConfig } from './config.ts';
-import { startServer } from './server.ts';
+import { startServer, type RunningServer } from './server.ts';
 
 const SHUTDOWN_TIMEOUT_MS = 15_000;
 
@@ -17,28 +17,35 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-try {
-  const server = await startServer(loadConfig(process.env), { onFatal: exitWithError });
+let server: RunningServer | null = null;
+let isStopping = false;
 
-  let stopping = false;
-  const shutDown = () => {
-    if (stopping) {
-      return;
-    }
-    stopping = true;
-    setTimeout(() => {
-      exitWithError(new Error('Shutdown timed out'));
-    }, SHUTDOWN_TIMEOUT_MS).unref();
-    server.close().then(() => process.exit(0), exitWithError);
-  };
-  process.on('SIGINT', shutDown);
-  process.on('SIGTERM', shutDown);
-  // Windows has no SIGTERM, so a parent process can send a message instead.
-  process.on('message', (message) => {
-    if (message === 'shutdown') {
-      shutDown();
-    }
-  });
+function shutDown(): void {
+  if (isStopping) {
+    return;
+  }
+  isStopping = true;
+  if (server === null) {
+    // Nothing was accepted yet. PostgreSQL frees the lock when the connection ends.
+    process.exit(0);
+  }
+  setTimeout(() => {
+    exitWithError(new Error('Shutdown timed out'));
+  }, SHUTDOWN_TIMEOUT_MS).unref();
+  server.close().then(() => process.exit(0), exitWithError);
+}
+
+process.on('SIGINT', shutDown);
+process.on('SIGTERM', shutDown);
+// Windows has no SIGTERM, so a parent process can send a message instead.
+process.on('message', (message) => {
+  if (message === 'shutdown') {
+    shutDown();
+  }
+});
+
+try {
+  server = await startServer(loadConfig(process.env), { onFatal: exitWithError });
 } catch (error) {
   exitWithError(error);
 }

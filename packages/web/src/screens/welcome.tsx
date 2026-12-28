@@ -13,6 +13,30 @@ import { MarketSession } from '../market/session.ts';
 
 const ignore = () => undefined;
 
+/** Longer than a start of the server with everything that belongs to it. */
+const WAKING_LIMIT_MS = 120_000;
+const WAKING_RETRY_MS = 2_000;
+
+/** Refused without being executed, so asking again cannot open a second account. */
+const isWaking = (failure: unknown) =>
+  failure instanceof ApiError && failure.code === 'UNAVAILABLE';
+
+async function openAccount(onWaking: () => void): Promise<string> {
+  const http = new HttpClient({ baseUrl: location.origin });
+  const deadline = Date.now() + WAKING_LIMIT_MS;
+  for (;;) {
+    try {
+      return (await http.createAccount()).token;
+    } catch (failure) {
+      if (!isWaking(failure) || Date.now() > deadline) {
+        throw failure;
+      }
+    }
+    onWaking();
+    await new Promise((resolve) => setTimeout(resolve, WAKING_RETRY_MS));
+  }
+}
+
 /** The real market, so that a visitor sees what it is about. Hidden if it is empty. */
 function Preview() {
   const text = useText().welcome;
@@ -67,17 +91,22 @@ export function WelcomeScreen({
 }) {
   const { welcome: text, practiceLong } = useText();
   const [isOpening, setIsOpening] = useState(false);
+  const [isMarketWaking, setIsMarketWaking] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const start = async () => {
     setIsOpening(true);
     setError(null);
     try {
-      const { token } = await new HttpClient({ baseUrl: location.origin }).createAccount();
-      onStart(token);
+      onStart(
+        await openAccount(() => {
+          setIsMarketWaking(true);
+        }),
+      );
     } catch (failure) {
       setError(describeFailure(failure, text));
       setIsOpening(false);
+      setIsMarketWaking(false);
     }
   };
 
@@ -103,6 +132,11 @@ export function WelcomeScreen({
           {isExpired && error === null && (
             <p className="banner" role="status">
               {text.expired}
+            </p>
+          )}
+          {isMarketWaking && (
+            <p className="banner" role="status">
+              {text.waking}
             </p>
           )}
           {error !== null && (

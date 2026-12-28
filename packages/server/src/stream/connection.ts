@@ -101,6 +101,10 @@ export class Connection implements Subscriber {
     this.#socket.send(message);
   }
 
+  sendWaking(isWaking: boolean): void {
+    this.#sendMessage({ type: 'waking', isWaking });
+  }
+
   /** Called once per heartbeat interval. */
   heartbeat(): void {
     if (this.#isClosing) {

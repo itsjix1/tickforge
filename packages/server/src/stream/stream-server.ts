@@ -39,6 +39,7 @@ export class StreamServer {
     perMessageDeflate: false,
   });
   #isClosing = false;
+  #isWaking = false;
 
   constructor(
     httpServer: Server,
@@ -63,6 +64,17 @@ export class StreamServer {
         connection.heartbeat();
       }
     }, options.heartbeatMs);
+  }
+
+  /** Tells every client whether commands wait for the database to wake up. */
+  setWaking(isWaking: boolean): void {
+    if (this.#isWaking === isWaking) {
+      return;
+    }
+    this.#isWaking = isWaking;
+    for (const connection of this.#connections) {
+      connection.sendWaking(isWaking);
+    }
   }
 
   /** Tells every client that the server is going away. */
@@ -97,6 +109,9 @@ export class StreamServer {
     this.#sockets.handleUpgrade(request, socket, head, (webSocket) => {
       const connection = new Connection(webSocket, this.feed, this.#options, this.#market);
       this.#connections.add(connection);
+      if (this.#isWaking) {
+        connection.sendWaking(true);
+      }
       webSocket.once('close', () => this.#connections.delete(connection));
     });
   }
