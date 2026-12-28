@@ -38,5 +38,5 @@ export async function launchTestServer(
   });
   let closing: Promise<void> | null = null;
   const close = () => (closing ??= server.close());
-  return { url: server.url, close, log: () => lines.join(''), fatalErrors };
+  return { url: server.url, hasWebApp: server.hasWebApp, close, log: () => lines.join(''), fatalErrors };
 }

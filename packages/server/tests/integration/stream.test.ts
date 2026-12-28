@@ -271,12 +271,17 @@ describe('account channel', () => {
 });
 
 /** Sends a raw upgrade request and returns the start of the answer. */
-async function upgrade(url: string, path: string, headers: string[]): Promise<string> {
+async function upgrade(
+  url: string,
+  path: string,
+  headers: string[],
+  host = new URL(url).hostname,
+): Promise<string> {
   const { hostname, port } = new URL(url);
   return new Promise((resolve, reject) => {
     const socket = connect(Number(port), hostname, () => {
       socket.write(
-        [`GET ${path} HTTP/1.1`, `Host: ${hostname}`, 'Connection: Upgrade', ...headers, '', ''].join(
+        [`GET ${path} HTTP/1.1`, `Host: ${host}`, 'Connection: Upgrade', ...headers, '', ''].join(
           '\r\n',
         ),
       );
@@ -310,6 +315,18 @@ describe('connections', () => {
     expect(await attempt('http://localhost:5173')).toMatch(/^HTTP\/1.1 101 /);
     for (const origin of ['https://evil.example', 'https://app.example.evil', 'null']) {
       expect(await attempt(origin)).toMatch(/^HTTP\/1.1 403 [^]*ORIGIN_NOT_ALLOWED/);
+    }
+  });
+
+  it('are accepted from pages of the same host, whatever its name', async () => {
+    const { url } = await startTestServer(await createDatabase());
+    const attempt = (host: string, origin: string) =>
+      upgrade(url, '/v1/stream', [...HANDSHAKE, `Origin: ${origin}`], host);
+    expect(await attempt('127.0.0.1:3000', 'http://127.0.0.1:3000')).toMatch(/^HTTP\/1.1 101 /);
+    // A proxy in front of the server added TLS.
+    expect(await attempt('market.example', 'https://market.example')).toMatch(/^HTTP\/1.1 101 /);
+    for (const origin of ['http://127.0.0.1:3001', 'http://localhost:3000', 'null']) {
+      expect(await attempt('127.0.0.1:3000', origin)).toMatch(/^HTTP\/1.1 403 /);
     }
   });
 

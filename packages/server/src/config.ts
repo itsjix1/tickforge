@@ -14,6 +14,8 @@ export interface Config {
   readonly lockTimeoutMs: number;
   readonly demoCash: number;
   readonly demoAsset: number;
+  /** Directory of the built web interface, or `null` for the default one. */
+  readonly webRoot: string | null;
   readonly stream: StreamOptions;
 }
 
@@ -50,6 +52,7 @@ export function loadConfig(env: Environment): Config {
     lockTimeoutMs: integer('LOCK_TIMEOUT_MS', 10_000, 0, 600_000),
     demoCash: integer('DEMO_CASH', 1_000_000, 0, Number.MAX_SAFE_INTEGER),
     demoAsset: integer('DEMO_ASSET', 10_000, 0, Number.MAX_SAFE_INTEGER),
+    webRoot: env.WEB_ROOT === undefined || env.WEB_ROOT === '' ? null : env.WEB_ROOT,
     stream: {
       bookIntervalMs: integer('STREAM_BOOK_INTERVAL_MS', 100, 1, 60_000),
       heartbeatMs: integer('STREAM_HEARTBEAT_MS', 15_000, 100, 600_000),

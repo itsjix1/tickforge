@@ -27,7 +27,7 @@ Refused upgrades are answered with the error format of the HTTP API:
 | Status | Code                   | Reason                                     |
 | -----: | ---------------------- | ------------------------------------------ |
 |    400 | `VALIDATION_ERROR`     | The URL has a query string                 |
-|    403 | `ORIGIN_NOT_ALLOWED`   | The page's origin is not on the allowlist  |
+|    403 | `ORIGIN_NOT_ALLOWED`   | The page is from another, not allowed origin |
 |    404 | `NOT_FOUND`            | Wrong path                                 |
 |    503 | `UNAVAILABLE`          | The server is starting, recovering or stopping |
 |    503 | `TOO_MANY_CONNECTIONS` | The connection limit is reached            |

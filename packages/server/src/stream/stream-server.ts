@@ -10,7 +10,7 @@ const SHUTDOWN_TIMEOUT_MS = 1_000;
 export interface StreamOptions extends ConnectionOptions {
   readonly bookIntervalMs: number;
   readonly maxConnections: number;
-  /** Origins of web pages that may connect. Other programs send no origin. */
+  /** Origins of other sites' pages that may connect. Programs send no origin. */
   readonly allowedOrigins: readonly string[];
 }
 
@@ -79,13 +79,17 @@ export class StreamServer {
     socket.on('error', () => {
       socket.destroy();
     });
-    const { origin } = request.headers;
+    const { origin, host } = request.headers;
     if (!isStreamRequest(request)) {
       refuseUpgrade(socket, 404, 'NOT_FOUND', 'No such endpoint');
     } else if (request.url !== STREAM_PATH) {
       // A token in a URL would end up in logs and browser histories.
       refuseUpgrade(socket, 400, 'VALIDATION_ERROR', 'The stream accepts no query parameters');
-    } else if (origin !== undefined && !this.#options.allowedOrigins.includes(origin)) {
+    } else if (
+      origin !== undefined &&
+      !isSameHost(origin, host) &&
+      !this.#options.allowedOrigins.includes(origin)
+    ) {
       refuseUpgrade(socket, 403, 'ORIGIN_NOT_ALLOWED', 'This origin is not allowed');
     } else if (this.#isClosing || !this.feed.isReady) {
       refuseUpgrade(socket, 503, 'UNAVAILABLE', 'The stream is not available');
@@ -110,6 +114,14 @@ export class StreamServer {
       connection.close(code, reason);
     }
   }
+}
+
+/**
+ * True for pages that this server delivered itself. The scheme is not compared,
+ * because a proxy in front of the server may add TLS.
+ */
+function isSameHost(origin: string, host: string | undefined): boolean {
+  return host !== undefined && URL.canParse(origin) && new URL(origin).host === host.toLowerCase();
 }
 
 /** Uses the error format of the HTTP API. */
