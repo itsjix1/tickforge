@@ -4,6 +4,13 @@
   "private": true,
   "description": "Durable HTTP server around the Tickforge exchange core.",
   "type": "module",
+  "exports": {
+    "./run": {
+      "@tickforge/source": "./src/run.ts",
+      "types": "./dist/run.d.ts",
+      "default": "./dist/run.js"
+    }
+  },
   "files": [
     "dist",
     "migrations"

@@ -51,10 +51,18 @@ To run against any other PostgreSQL, for example a hosted one:
 
 ```sh
 npm run build
-DATABASE_URL=postgresql://user:password@host/database npm start
+export DATABASE_URL=postgresql://user:password@host/database
+export BOT_SECRET=$(node -p "crypto.randomBytes(32).toString('base64url')")   # keep it
+npm start
 ```
 
-In PowerShell, set the variable first: `$env:DATABASE_URL = 'postgresql://...'`.
+In PowerShell, set variables with `$env:DATABASE_URL = 'postgresql://...'`.
+
+`npm start` runs the server and the bots together. The bots are a process of their own,
+which does not get the address of the database. If it crashes it is started again, at
+first after one second and at most a minute later. On `SIGTERM` the bots cancel their
+orders first, then the server completes what it has accepted and exits with code 0.
+`npm run start:server` runs the server alone.
 
 The build includes the web interface, which the server then delivers at `/`.
 The server creates its tables on first start. It needs a direct connection: a
@@ -587,12 +595,13 @@ packages/
     src/          HTTP client, stream client, local order book
     cli/          terminal view of the market
   bots/
-    src/          process, rate cap, token file, fair price
+    src/          process, rate cap, tokens, fair price
       strategies/   market maker, random trader, trend follower
+  host/         runs the server and the bots with one command
   server/
     migrations/   plain SQL, applied in order at startup
     src/
-      main.ts         process entry point and signals
+      run.ts          process, signals and shutdown order
       server.ts       startup and shutdown order
       sequencer.ts    ordering, batching, idempotency and recovery
       limits.ts       rate limits and the address of a client

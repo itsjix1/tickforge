@@ -14,6 +14,7 @@
     "packages/client",
     "packages/bots",
     "packages/server",
+    "packages/host",
     "packages/web"
   ],
   "scripts": {
@@ -27,11 +28,12 @@
     "demo": "npm run demo -w @tickforge/server",
     "bots": "npm run dev -w @tickforge/bots",
     "watch:market": "npm run watch:market -w @tickforge/client --",
-    "start": "npm run start -w @tickforge/server",
+    "start": "node packages/host/dist/main.js",
     "bench": "npm run bench -w @tickforge/engine",
     "bench:server": "npm run bench -w @tickforge/server",
     "bench:stream": "npm run bench:stream -w @tickforge/server",
-    "check": "npm run lint && npm run typecheck && npm run test && npm run test:e2e"
+    "check": "npm run lint && npm run typecheck && npm run test && npm run test:e2e",
+    "start:server": "npm run start -w @tickforge/server"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -9,6 +9,10 @@
       "@tickforge/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./main": {
+      "@tickforge/source": "./src/main.ts",
+      "default": "./dist/main.js"
     }
   },
   "files": [

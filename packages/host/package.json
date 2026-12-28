@@ -1,0 +1,20 @@
+{
+  "name": "@tickforge/host",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Runs the Tickforge server and its bots with one command.",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@tickforge/bots": "0.1.0",
+    "@tickforge/server": "0.1.0"
+  }
+}
