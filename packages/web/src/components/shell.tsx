@@ -1,0 +1,132 @@
+import type { ReactNode } from 'react';
+import { useLanguage, useText } from '../i18n/language.tsx';
+import type { Screen } from '../lib/hooks.ts';
+import { useSlice } from '../lib/slice.ts';
+import { useSession } from '../market/context.ts';
+import { HelpIcon, LeaderboardIcon, LogoIcon, PortfolioIcon, TradeIcon } from './icons.tsx';
+
+export function LanguageButton() {
+  const { language, text, toggle } = useLanguage();
+  return (
+    <button
+      type="button"
+      className="small-button"
+      lang={language === 'ar' ? 'en' : 'ar'}
+      title={text.switchLanguage}
+      onClick={toggle}
+    >
+      {text.otherLanguage}
+    </button>
+  );
+}
+
+const ITEMS = [
+  { screen: 'trade', Icon: TradeIcon },
+  { screen: 'portfolio', Icon: PortfolioIcon },
+  { screen: 'leaderboard', Icon: LeaderboardIcon },
+  { screen: 'help', Icon: HelpIcon },
+] as const;
+
+function Navigation({ screen }: { readonly screen: Screen }) {
+  const text = useText().nav;
+  return (
+    <nav className="nav" aria-label={text.label}>
+      <span className="nav-logo">
+        <LogoIcon />
+      </span>
+      {ITEMS.map(({ screen: target, Icon }) => (
+        <a
+          key={target}
+          href={`#/${target}`}
+          className="nav-link"
+          aria-current={target === screen ? 'page' : undefined}
+        >
+          <Icon />
+          <span className="nav-label">{text[target]}</span>
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+function ConnectionStatus() {
+  const text = useText().status;
+  const status = useSlice(useSession().status);
+  return (
+    <span className={`status status-${status === 'connected' ? 'live' : 'waiting'}`} role="status">
+      <span className="status-dot" aria-hidden="true" />
+      {text[status]}
+    </span>
+  );
+}
+
+/** Appears only after a connection was lost, not while the first one is made. */
+function ConnectionBanner() {
+  const text = useText().status;
+  const session = useSession();
+  const status = useSlice(session.status);
+  const hasData = useSlice(session.book) !== null;
+  if (status === 'unsupported') {
+    return (
+      <div className="banner banner-row" role="alert">
+        <span>{text.outdated}</span>
+        <button
+          type="button"
+          className="small-button"
+          onClick={() => {
+            location.reload();
+          }}
+        >
+          {text.reload}
+        </button>
+      </div>
+    );
+  }
+  if (status === 'connected' || (status === 'connecting' && !hasData)) {
+    return null;
+  }
+  return (
+    <div className="banner banner-row">
+      <span>{text.stale}</span>
+      <button type="button" className="small-button" onClick={session.retryNow}>
+        {text.retry}
+      </button>
+    </div>
+  );
+}
+
+export function Shell({
+  screen,
+  children,
+}: {
+  readonly screen: Screen;
+  readonly children: ReactNode;
+}) {
+  const text = useText();
+  return (
+    <div className="shell">
+      <a className="skip-link" href="#content">
+        {text.skipToContent}
+      </a>
+      <Navigation screen={screen} />
+      <div className="shell-main">
+        <header className="topbar">
+          <span className="brand">
+            <span className="brand-logo">
+              <LogoIcon />
+            </span>
+            Tickforge
+          </span>
+          <span className="badge">{text.practiceLong}</span>
+          <span className="spacer" />
+          <ConnectionStatus />
+          <LanguageButton />
+        </header>
+        <ConnectionBanner />
+        <main id="content" tabIndex={-1}>
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}

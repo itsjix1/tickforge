@@ -13,6 +13,7 @@ import {
 } from '@tickforge/client';
 import { Slice } from '../lib/slice.ts';
 import { CandleHistory } from './candle-history.ts';
+import { OrderDesk } from './order-desk.ts';
 
 const KEPT_TRADES = 60;
 const KEPT_FILLS = 100;
@@ -26,14 +27,15 @@ export interface OwnOrders {
 
 export interface SessionEvents {
   /** The server does not know the token. */
-  onUnauthorized(): void;
+  readonly onUnauthorized: () => void;
   /** Own resting orders were filled by somebody else. */
-  onMakerFills(fills: readonly AccountFill[]): void;
+  readonly onMakerFills: (fills: readonly AccountFill[]) => void;
 }
 
 /** Live data and commands of one account. `null` means not received yet. */
 export class MarketSession {
   readonly http: HttpClient;
+  readonly desk: OrderDesk;
   readonly status = new Slice<StreamStatus>('connecting');
   readonly book = new Slice<Book | null>(null);
   /** Newest first. */
@@ -54,6 +56,7 @@ export class MarketSession {
   constructor(baseUrl: string, token: string, events: SessionEvents) {
     this.#events = events;
     this.http = new HttpClient({ baseUrl, token });
+    this.desk = new OrderDesk(this.http, events.onUnauthorized);
     const history = (interval: CandleInterval) =>
       new CandleHistory((before, limit) => this.http.candles(interval, { before, limit }));
     this.candles = { '1m': history('1m'), '5m': history('5m'), '15m': history('15m') };
@@ -118,11 +121,13 @@ export class MarketSession {
     document.addEventListener('visibilitychange', this.#watchVisibility);
     window.addEventListener('online', this.retryNow);
     void this.#loadProfile();
+    this.desk.resume();
   }
 
   close(): void {
     this.#isOpen = false;
     clearTimeout(this.#profileTimer);
+    this.desk.close();
     document.removeEventListener('visibilitychange', this.#watchVisibility);
     window.removeEventListener('online', this.retryNow);
     this.#stream.close();

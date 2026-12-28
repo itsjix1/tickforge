@@ -1,0 +1,302 @@
+/** Every text of the interface. `ar.ts` must have the same shape. */
+export const en = {
+  title: 'Tickforge practice market',
+  practice: 'Practice market',
+  practiceLong: 'Fake money, simulated prices',
+  otherLanguage: 'العربية',
+  switchLanguage: 'Switch to Arabic',
+  skipToContent: 'Skip to content',
+
+  nav: {
+    label: 'Main',
+    trade: 'Trade',
+    portfolio: 'Portfolio',
+    leaderboard: 'Leaderboard',
+    help: 'Help',
+  },
+
+  welcome: {
+    heading: 'See how prices form',
+    intro:
+      'A live practice market with one asset. Every price you see comes from an order that somebody placed: you, other visitors or our trading bots.',
+    points: [
+      'You start with play money and practice units.',
+      'Buy, sell and watch the market react.',
+      'No sign-up, no personal data, nothing to lose.',
+    ],
+    start: 'Start with a demo account',
+    starting: 'Opening your account',
+    disclaimer:
+      'Fake money only. Prices are simulated and unrelated to any real market. This is not financial advice.',
+    failed: 'We could not open an account. Check your connection and try again.',
+    busy: 'The market is not accepting new accounts right now. Try again in a moment.',
+    expired:
+      'This market does not know your saved account any more. Its data was probably reset. You can start again with a new one.',
+  },
+
+  status: {
+    connecting: 'Connecting',
+    connected: 'Live',
+    disconnected: 'Reconnecting',
+    unauthorized: 'Signed out',
+    unsupported: 'Update needed',
+    closed: 'Offline',
+    stale: 'Connection lost. The prices below may be out of date. We keep trying to reconnect.',
+    retry: 'Try now',
+    outdated: 'The market has been updated. Reload the page to continue.',
+    reload: 'Reload',
+  },
+
+  market: {
+    lastPrice: 'Last price',
+    up: 'Up from the trade before',
+    down: 'Down from the trade before',
+    bid: 'Bid',
+    ask: 'Ask',
+    spread: 'Spread',
+    none: 'None',
+    waiting: 'Waiting for the first trade',
+  },
+
+  chart: {
+    heading: 'Price chart',
+    interval: 'Candle length',
+    intervals: { '1m': '1m', '5m': '5m', '15m': '15m' },
+    intervalNames: { '1m': '1 minute', '5m': '5 minutes', '15m': '15 minutes' },
+    open: 'Open',
+    high: 'High',
+    low: 'Low',
+    close: 'Close',
+    volume: 'Volume',
+    loading: 'Loading the chart',
+    empty: 'No trades yet. The first one starts the chart.',
+    keys: 'Candlestick chart. Use the left and right arrow keys to move, plus and minus to zoom, and End to return to the latest candle.',
+    rising: 'Hollow: price rose',
+    falling: 'Filled: price fell',
+    attribution: 'Charts by TradingView Lightweight Charts™',
+  },
+
+  book: {
+    heading: 'Order book',
+    price: 'Price',
+    quantity: 'Quantity',
+    total: 'Total',
+    asks: 'Asks, people selling',
+    bids: 'Bids, people buying',
+    usePrice: (price: string) => `Use price ${price}`,
+    loading: 'Loading the order book',
+    empty: 'No open orders. Place a limit order to be the first.',
+    noAsks: 'Nobody is selling',
+    noBids: 'Nobody is buying',
+  },
+
+  trades: {
+    heading: 'Recent trades',
+    time: 'Time',
+    bought: 'Bought',
+    sold: 'Sold',
+    loading: 'Loading trades',
+    empty: 'No trades yet',
+  },
+
+  order: {
+    heading: 'Place an order',
+    side: 'Side',
+    buy: 'Buy',
+    sell: 'Sell',
+    type: 'Order type',
+    limit: 'Limit',
+    market: 'Market',
+    limitHint: 'Trades only at your price or better. Waits in the book until then.',
+    marketHint: 'Trades at once at the best prices in the book.',
+    price: 'Price',
+    quantity: 'Quantity',
+    units: 'units',
+    shortcuts: 'Share of what you can afford',
+    max: 'Max',
+    available: 'Available',
+    costAtMost: 'Costs at most',
+    receiveAtLeast: 'Brings at least',
+    costAbout: 'Costs about',
+    receiveAbout: 'Brings about',
+    averagePrice: 'Average price',
+    partial: (quantity: string) =>
+      `The book can fill only ${quantity} right now. The rest will be cancelled.`,
+    submitBuy: 'Place buy order',
+    submitSell: 'Place sell order',
+    sending: 'Sending',
+    unknown:
+      'No answer yet. We are asking again with the same order ID, so your order cannot be placed twice.',
+    placed: (quantity: string, price: string) => `Order placed: ${quantity} at ${price}`,
+    bought: (quantity: string, price: string) => `Bought ${quantity} at ${price}`,
+    sold: (quantity: string, price: string) => `Sold ${quantity} at ${price}`,
+    resting: (quantity: string) => `${quantity} waiting in the book`,
+    unfilled: (quantity: string) => `${quantity} not filled and cancelled`,
+    nothingFilled: 'Nothing was filled. The other side of the book was empty.',
+  },
+
+  errors: {
+    priceMissing: 'Enter a price.',
+    priceInvalid: 'Enter a price such as 100.80.',
+    priceDecimals: 'Use at most two decimals.',
+    priceRange: 'Enter a price from 0.01 to 10,000,000.00.',
+    quantityMissing: 'Enter a quantity.',
+    quantityInvalid: 'Enter a whole number.',
+    quantityRange: 'Enter a quantity from 1 to 500,000,000.',
+    notEnoughCash: 'This costs more than your available cash.',
+    notEnoughAsset: 'This is more than your available units.',
+    orderTooLarge: 'This order is too large. Lower the price or the quantity.',
+    nobodySells: 'Nobody is selling right now. Place a limit order instead.',
+    nobodyBuys: 'Nobody is buying right now. Place a limit order instead.',
+  },
+
+  /** By error code of the server. */
+  refusals: {
+    INSUFFICIENT_CASH: 'Not placed: the price moved and the order now costs more than your cash.',
+    INSUFFICIENT_ASSET: 'Not placed: you do not have enough available units.',
+    NOTIONAL_TOO_LARGE: 'Not placed: the order is too large.',
+    QUEUE_FULL: 'Not placed: the market is very busy. Try again in a moment.',
+    UNAVAILABLE: 'Not placed: the market is restarting. Try again in a moment.',
+    other: 'Not placed: the market refused this order.',
+  },
+
+  orders: {
+    heading: 'Open orders',
+    fills: 'My fills',
+    panel: 'My activity',
+    side: 'Side',
+    price: 'Price',
+    filled: 'Filled',
+    quantity: 'Quantity',
+    value: 'Value',
+    time: 'Time',
+    cancel: 'Cancel',
+    cancelOrder: (side: string, quantity: string, price: string) =>
+      `Cancel: ${side} ${quantity} at ${price}`,
+    cancelled: 'Order cancelled',
+    notOpen: 'This order was already filled or cancelled.',
+    cancelFailed: 'We could not confirm this. Trying again is safe.',
+    empty: 'No open orders. A limit order waits here until somebody trades with it.',
+    emptyFills: 'No fills yet. Your trades will appear here.',
+    more: 'Only some of your open orders are shown.',
+    loading: 'Loading your orders',
+    yourOrderFilled: 'Your order was filled',
+  },
+
+  portfolio: {
+    heading: 'Portfolio',
+    totalValue: 'Total value',
+    profit: 'Profit',
+    loss: 'Loss',
+    unchanged: 'No change',
+    since: 'since you started with',
+    noPrice: 'Your total appears after the first trade, when there is a price.',
+    cash: 'Cash',
+    asset: 'Units',
+    assetValue: 'Worth',
+    available: 'Available',
+    reserved: 'Reserved',
+    reservedNote:
+      'Reserved amounts are set aside for your open orders. Cancel an order to get them back.',
+    method:
+      'Your units are valued at the last trade price. The result includes price changes of the units you started with.',
+    loading: 'Loading your portfolio',
+    name: 'Your name in this market',
+  },
+
+  leaderboard: {
+    heading: 'Leaderboard',
+    intro: 'Return since each account was opened. You appear after your first trade.',
+    people: 'People',
+    bots: 'Bots',
+    bot: 'Bot',
+    you: 'You',
+    rank: 'Rank',
+    name: 'Name',
+    result: 'Return',
+    botsNote: 'Programs that keep the market moving',
+    emptyPeople: 'Nobody has traded yet. Be the first.',
+    emptyBots: 'No bot has traded yet.',
+    loading: 'Loading the leaderboard',
+    failed: 'The leaderboard is not available right now. We keep trying.',
+    yourRank: 'Your rank',
+  },
+
+  help: {
+    heading: 'How this market works',
+    intro:
+      'Prices are not set by anyone. They come from people and bots who offer to buy and sell.',
+    now: 'Right now',
+    terms: [
+      {
+        id: 'bid',
+        name: 'Bid',
+        text: 'The highest price somebody currently offers to pay. If you sell at once, this is the price you get.',
+      },
+      {
+        id: 'ask',
+        name: 'Ask',
+        text: 'The lowest price somebody currently accepts for selling. If you buy at once, this is the price you pay.',
+      },
+      {
+        id: 'spread',
+        name: 'Spread',
+        text: 'The gap between bid and ask. Buying and selling again at once costs you this much per unit.',
+      },
+      {
+        id: 'limit',
+        name: 'Limit order',
+        text: 'You choose the price. The order waits in the book until somebody accepts it, or until you cancel. You never get a worse price, but it may never be filled.',
+      },
+      {
+        id: 'market',
+        name: 'Market order',
+        text: 'You choose only the quantity. The order trades at once with the best orders in the book. A large order moves through several prices.',
+      },
+      {
+        id: 'reserved',
+        name: 'Reserved',
+        text: 'While a limit order waits, its cash or units are set aside so that you cannot spend them twice.',
+      },
+    ],
+    aboutHeading: 'About this practice market',
+    about: [
+      'All money is fake, and nothing can be paid in or out.',
+      'Trading bots react to a simulated value. No real market data is used.',
+      'The bots pause when nobody is watching.',
+      'Your account is stored only in this browser. If you clear its data, the account cannot be recovered.',
+    ],
+    restartTour: 'Show the tour again',
+    licenses: 'Open source licenses',
+  },
+
+  tour: {
+    label: 'Short tour',
+    step: (current: number, total: number) => `${current} of ${total}`,
+    skip: 'Skip tour',
+    next: 'Next',
+    back: 'Back',
+    done: 'Start trading',
+    steps: {
+      chart: {
+        heading: 'The price over time',
+        text: 'Each candle shows how the price moved in one period. Hollow candles rose, filled candles fell.',
+      },
+      book: {
+        heading: 'Who wants to trade',
+        text: 'Asks are offers to sell, bids are offers to buy. The gap in the middle is the spread. Choose a price to copy it into your order.',
+      },
+      order: {
+        heading: 'Place your order',
+        text: 'A limit order waits for your price. A market order trades at once. You always see the estimated cost first.',
+      },
+      orders: {
+        heading: 'Follow your orders',
+        text: 'Waiting orders and your completed trades appear here. You can cancel a waiting order at any time.',
+      },
+    },
+  },
+  dismiss: 'Dismiss',
+};
+
+export type Messages = typeof en;

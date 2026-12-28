@@ -8,6 +8,8 @@
     "dist"
   ],
   "scripts": {
+    "build": "vite build",
+    "dev": "vite",
     "typecheck": "tsc -p src && tsc -p .",
     "test": "vitest run"
   },
