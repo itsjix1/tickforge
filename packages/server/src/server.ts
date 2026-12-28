@@ -29,7 +29,7 @@ export interface ServerHooks {
  * then the API answers with 503. Resolves when commands are accepted.
  */
 export async function startServer(config: Config, hooks: ServerHooks): Promise<RunningServer> {
-  const webApp = await loadWebApp(config.webRoot);
+  const webApp = await loadWebApp(config.webRoot, config.publicUrl);
   const app = createApp(config.logLevel, hooks.logStream);
   const limits = new ClientLimits(config.limits);
   const stream = new StreamServer(

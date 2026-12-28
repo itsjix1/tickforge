@@ -72,6 +72,26 @@ it('serves exactly the built files with a strict policy', async () => {
   expect((await fetch(`${url}/health`)).headers.get('content-security-policy')).toBeNull();
 });
 
+it('gives links for previews the public address, and nothing else', async () => {
+  const page =
+    '<!doctype html><meta property="og:url" content="/" />' +
+    '<meta property="og:image" content="/preview.png" /><link href="/icon.svg" />';
+  const files = { 'index.html': page, 'preview.png': 'image' };
+  const start = (env: Record<string, string>) =>
+    createDatabase().then((databaseUrl) =>
+      startTestServer(databaseUrl, { WEB_ROOT: webRoot(files), ...env }),
+    );
+  const [plain, known] = await Promise.all([start({}), start({ PUBLIC_URL: 'https://a.example' })]);
+  expect(await (await fetch(plain.url)).text()).toBe(page);
+  expect(await (await fetch(known.url)).text()).toBe(
+    '<!doctype html><meta property="og:url" content="https://a.example/" />' +
+      '<meta property="og:image" content="https://a.example/preview.png" /><link href="/icon.svg" />',
+  );
+  const image = await fetch(`${known.url}/preview.png`);
+  expect(image.headers.get('content-type')).toBe('image/png');
+  expect(image.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
+});
+
 it('refuses to start with a directory that holds no build', async () => {
   const databaseUrl = await createDatabase();
   await expect(startTestServer(databaseUrl, { WEB_ROOT: webRoot({}) })).rejects.toThrow('WEB_ROOT');

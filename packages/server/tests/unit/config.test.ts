@@ -15,6 +15,26 @@ describe('loadConfig', () => {
   });
 
   it.each([
+    [{}, null, []],
+    [{ RENDER_EXTERNAL_URL: 'https://a.example' }, 'https://a.example', ['https://a.example']],
+    [
+      { RENDER_EXTERNAL_URL: 'https://a.example', PUBLIC_URL: 'https://b.example/' },
+      'https://b.example',
+      ['https://b.example'],
+    ],
+    [
+      { PUBLIC_URL: 'https://b.example', STREAM_ALLOWED_ORIGINS: 'https://c.example' },
+      'https://b.example',
+      ['https://b.example', 'https://c.example'],
+    ],
+  ])('allows the public URL as an origin: %j', (env, publicUrl, allowedOrigins) => {
+    expect(loadConfig({ DATABASE_URL, ...env })).toMatchObject({
+      publicUrl,
+      stream: { allowedOrigins },
+    });
+  });
+
+  it.each([
     ['db.example', '', true],
     ['db.example', '?sslmode=require&channel_binding=require', true],
     ['db.example', '?sslmode=verify-full&sslrootcert=system', true],
@@ -39,6 +59,8 @@ describe('loadConfig', () => {
     [{ DATABASE_URL: `${DATABASE_URL}?sslmode=prefer` }, 'sslmode=verify-full'],
     [{ DATABASE_URL: 'postgresql://user:hunter2@ep-a-1-pooler.db.example/app' }, 'direct'],
     [{ DATABASE_URL, DATABASE_IDLE_MS: '-1' }, 'DATABASE_IDLE_MS'],
+    [{ DATABASE_URL, PUBLIC_URL: 'market.example' }, 'PUBLIC_URL'],
+    [{ DATABASE_URL, PUBLIC_URL: 'https://market.example/path' }, 'PUBLIC_URL'],
     [{ DATABASE_URL, PORT: '70000' }, 'PORT'],
     [{ DATABASE_URL, MAX_QUEUE: '0' }, 'MAX_QUEUE'],
     [{ DATABASE_URL, DEMO_CASH: '1.5' }, 'DEMO_CASH'],

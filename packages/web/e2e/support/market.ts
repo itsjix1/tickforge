@@ -119,7 +119,7 @@ export function startBots(url: string): () => Promise<void> {
  * Writes a log as if two bots had traded for the last hours, so that the chart
  * has something to show. The market must be stopped.
  */
-export async function writeHistory(market: Market, minutes: number): Promise<void> {
+export async function writeHistory(market: Market, minutes: number, volume = 1): Promise<void> {
   const end = Date.now();
   let seed = 7;
   const random = () => {
@@ -144,7 +144,7 @@ export async function writeHistory(market: Market, minutes: number): Promise<voi
   let price = 10_040;
   for (let time = start + 5_000; time < end - 1_000; time += 6_000 + random() * 12_000) {
     price += Math.round((random() - 0.5) * 22 + (10_000 - price) * 0.02);
-    const quantity = 1 + Math.floor(random() ** 3 * 60);
+    const quantity = 1 + Math.floor(random() ** 3 * 60 * volume);
     const isBuy = random() < 0.5;
     for (const accountId of [1, 2]) {
       rows.push({

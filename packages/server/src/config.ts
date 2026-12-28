@@ -25,6 +25,8 @@ export interface Config extends SeasonOptions {
   readonly demoAsset: number;
   /** Directory of the built web interface, or `null` for the default one. */
   readonly webRoot: string | null;
+  /** Origin of the page as visitors see it. Links to the preview image need it. */
+  readonly publicUrl: string | null;
   readonly stream: StreamOptions;
   readonly limits: LimitOptions;
 }
@@ -55,7 +57,12 @@ export function loadConfig(env: Environment): Config {
   if (address.header !== null && address.trustedProxies.rules.length > 0) {
     throw new Error('Set either CLIENT_IP_HEADER or TRUSTED_PROXIES, not both');
   }
+  // Render sets the other one by itself. A domain of one's own needs the first.
+  const { PUBLIC_URL = '', RENDER_EXTERNAL_URL = '' } = env;
+  const publicUrl = parsePublicUrl(PUBLIC_URL === '' ? RENDER_EXTERNAL_URL : PUBLIC_URL);
+  const allowedOrigins = parseOrigins(env.STREAM_ALLOWED_ORIGINS ?? '');
   return {
+    publicUrl,
     ...parseDatabaseUrl(env.DATABASE_URL ?? ''),
     host: env.HOST ?? '127.0.0.1',
     port: integer('PORT', 3000, 0, 65_535),
@@ -75,7 +82,7 @@ export function loadConfig(env: Environment): Config {
       maxConnections: integer('STREAM_MAX_CONNECTIONS', 1_000, 1, 100_000),
       maxSubscriptions: integer('STREAM_MAX_SUBSCRIPTIONS', 7, 1, 7),
       maxBufferBytes: integer('STREAM_MAX_BUFFER_BYTES', 1_048_576, 1_024, 1_073_741_824),
-      allowedOrigins: parseOrigins(env.STREAM_ALLOWED_ORIGINS ?? ''),
+      allowedOrigins: publicUrl === null ? allowedOrigins : [publicUrl, ...allowedOrigins],
     },
     limits: {
       requestsPerIp: integer('RATE_LIMIT_REQUESTS_PER_IP', 6_000, 0, 1_000_000),
@@ -86,6 +93,17 @@ export function loadConfig(env: Environment): Config {
       address,
     },
   };
+}
+
+/** The address of the page for visitors, or `null` if it is not known. */
+function parsePublicUrl(text: string): string | null {
+  if (text === '') {
+    return null;
+  }
+  if (!/^https?:\/\//.test(text) || !URL.canParse(text) || new URL(text).pathname !== '/') {
+    throw new Error('PUBLIC_URL must be a URL without a path, such as https://market.example');
+  }
+  return new URL(text).origin;
 }
 
 const TLS_PARAMETERS = [

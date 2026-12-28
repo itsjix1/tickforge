@@ -10,10 +10,15 @@ import type { FastifyInstance } from 'fastify';
 const DEFAULT_ROOT = fileURLToPath(new URL('../../../web/dist', import.meta.url));
 const INDEX = 'index.html';
 
+/** Metadata such as `<meta property="og:image" content="/preview.png" />`. */
+const PUBLIC_LINK = /(<meta property="og:(?:url|image)" content=")\//g;
+
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.css': 'text/css; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
+  '.ico': 'image/x-icon',
   '.js': 'text/javascript; charset=utf-8',
+  '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.txt': 'text/plain; charset=utf-8',
   '.woff2': 'font/woff2',
@@ -50,10 +55,14 @@ export interface WebFile {
 }
 
 /**
- * Reads the built web interface into memory. Without an explicit directory, a
+ * Reads the built web interface into memory. Links to this site become absolute with
+ * the public URL, because services that show a preview of a link need that. Without an explicit directory, a
  * missing build only means that the server offers nothing but the API.
  */
-export async function loadWebApp(root: string | null): Promise<WebFile[]> {
+export async function loadWebApp(
+  root: string | null,
+  publicUrl: string | null,
+): Promise<WebFile[]> {
   const directory = root ?? DEFAULT_ROOT;
   if (!existsSync(join(directory, INDEX))) {
     if (root !== null) {
@@ -67,18 +76,25 @@ export async function loadWebApp(root: string | null): Promise<WebFile[]> {
       .filter((entry) => entry.isFile())
       .map((entry) => {
         const file = join(entry.parentPath, entry.name);
-        return readWebFile(file, `/${relative(directory, file).split(sep).join('/')}`);
+        return readWebFile(file, `/${relative(directory, file).split(sep).join('/')}`, publicUrl);
       }),
   );
 }
 
-async function readWebFile(file: string, path: string): Promise<WebFile> {
+async function readWebFile(
+  file: string,
+  path: string,
+  publicUrl: string | null,
+): Promise<WebFile> {
   const extension = extname(file);
   const contentType = CONTENT_TYPES[extension];
   if (contentType === undefined) {
     throw new Error(`The web interface contains a file of an unknown type: ${path}`);
   }
-  const content = await readFile(file);
+  let content = await readFile(file);
+  if (path === `/${INDEX}` && publicUrl !== null) {
+    content = Buffer.from(content.toString().replaceAll(PUBLIC_LINK, `$1${publicUrl}/`));
+  }
   const isCompressible = COMPRESSIBLE.has(extension);
   return {
     path,
@@ -109,6 +125,8 @@ export function registerWebApp(app: FastifyInstance, files: readonly WebFile[]):
             : null;
       void reply.headers({
         ...SECURITY_HEADERS,
+        // Other sites may show the preview image next to a link.
+        ...(file.contentType === 'image/png' && { 'cross-origin-resource-policy': 'cross-origin' }),
         'content-type': file.contentType,
         'cache-control': isImmutable ? 'public, max-age=31536000, immutable' : 'no-cache',
         vary: 'accept-encoding',

@@ -13,7 +13,8 @@
     "typecheck": "tsc -p src && tsc -p .",
     "test": "vitest run",
     "test:e2e": "vite build --logLevel warn && playwright test --project=tests",
-    "screenshots": "vite build --logLevel warn && playwright test --project=screenshots"
+    "screenshots": "vite build --logLevel warn && playwright test --project=screenshots",
+    "presentation": "vite build --logLevel warn && playwright test --project=presentation"
   },
   "dependencies": {
     "@fontsource-variable/hanken-grotesk": "^6.0.1",
