@@ -40,7 +40,7 @@ a channel, and `candles` also an `interval` of `1m`, `5m` or `15m`.
 | Channel   | Snapshot                                        | Update                                  | Sequence       |
 | --------- | ----------------------------------------------- | --------------------------------------- | -------------- |
 | `book`    | Best 100 levels per side                        | Changed levels; quantity 0 removes one  | Counter        |
-| `trades`  | Last 100 trades, oldest first                   | Every new trade                         | Last trade ID  |
+| `trades`  | Last 100 trades, oldest first, reference price  | Every new trade, reference price        | Last trade ID  |
 | `candles` | Last 100 candles, oldest first                  | New and changed candles                 | Last trade ID  |
 | `viewers` | Number of viewers                               | New number                              | Counter        |
 | `account` | Balances, up to 1,000 open orders, last 100 fills | Balances, changed orders, every new fill | Counter      |
@@ -50,8 +50,11 @@ a channel, and `candles` also an `interval` of `1m`, `5m` or `15m`.
 - **Trades and account** updates are sent at once. One message can hold several
   trades or fills, but none is ever dropped or merged.
 - **Account** needs authentication and concerns only the authenticated account. An
-  order that changed several times appears once, in its last state. A trade with
-  oneself gives two fills with the same trade ID.
+  order that changed several times appears once, in its last state. If the rest of
+  it was cancelled because it would have traded with an own order, `cancelReason` is
+  `selfTrade`. Self-trades from before this rule are two fills with one trade ID.
+- **The reference price** is the median price of the last 5,000 units traded, which
+  the leaderboard uses to value assets. Only trades change it.
 - **Viewers** counts the connections that receive the book, trades or candles.
   Programs should subscribe with `"viewer":false` so that they are not counted.
 

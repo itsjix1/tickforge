@@ -139,7 +139,8 @@ describe('orders', () => {
 
   it('accepts market and IOC orders and reports the unfilled remainder', async () => {
     const account = await openAccount(server.url);
-    await placeOrder(server.url, account, limit('ask', 'sell', 10, 3));
+    const seller = await openAccount(server.url);
+    await placeOrder(server.url, seller, limit('ask', 'sell', 10, 3));
     const ioc = { clientOrderId: 'ioc', type: 'ioc', side: 'buy', price: 10, quantity: 2 } as const;
     const market = { clientOrderId: 'm', type: 'market', side: 'buy', quantity: 5 } as const;
 

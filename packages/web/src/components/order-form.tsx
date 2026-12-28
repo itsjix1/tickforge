@@ -23,8 +23,13 @@ function averagePrice(total: bigint, quantity: number): bigint {
 }
 
 function describeResult(result: OrderResult, text: Messages['order']): string {
-  const { side, quantity, price, filledQuantity, fills, status } = result;
+  const { side, quantity, price, filledQuantity, fills, status, cancelReason } = result;
+  const rest = formatQuantity(quantity - filledQuantity);
+  const isOwnOrderNext = cancelReason === 'selfTrade';
   if (filledQuantity === 0) {
+    if (isOwnOrderNext) {
+      return text.ownOrderNext(rest);
+    }
     return status === 'open' && price !== null
       ? text.placed(formatQuantity(quantity), formatTicks(price))
       : text.nothingFilled;
@@ -32,7 +37,9 @@ function describeResult(result: OrderResult, text: Messages['order']): string {
   const total = fills.reduce((sum, f) => sum + BigInt(f.price) * BigInt(f.quantity), 0n);
   const average = formatTicks(averagePrice(total, filledQuantity));
   const done = (side === 'buy' ? text.bought : text.sold)(formatQuantity(filledQuantity), average);
-  const rest = formatQuantity(quantity - filledQuantity);
+  if (isOwnOrderNext) {
+    return `${done}. ${text.ownOrderNext(rest)}`;
+  }
   if (status === 'open') {
     return `${done}. ${text.resting(rest)}.`;
   }

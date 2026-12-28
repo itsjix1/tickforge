@@ -12,6 +12,8 @@ export interface OpeningBalance {
    * the price of the first trade afterwards, and `null` until then.
    */
   readonly price: number | null;
+  /** Reference price at the same moment, at which the opening value is measured. */
+  readonly referencePrice: number | null;
   /** Milliseconds since the Unix epoch, as recorded in the command log. */
   readonly timestamp: number;
 }
@@ -34,7 +36,10 @@ export interface LeaderboardEntry {
 
 /** Contains only accounts that have traded. Best return first. */
 export interface Leaderboard {
-  /** Price of the last trade, at which all assets are valued. */
+  /**
+   * Reference price, at which all assets are valued: the median price of the last
+   * 5,000 units traded. One small trade cannot set it.
+   */
   readonly price: number | null;
   readonly people: readonly LeaderboardEntry[];
   readonly bots: readonly LeaderboardEntry[];
@@ -51,21 +56,22 @@ export interface Performance {
 }
 
 /**
- * Compares an account with its opening balance. The amounts are exact: their
+ * Compares an account with its opening balance, both at the reference price of
+ * their time. The amounts are exact: their
  * sums can exceed the safe integer range, hence `bigint`.
  *
  * Returns `null` as long as there is no price, and for an opening value of zero.
  */
 export function performanceOf(
   { cash, asset }: Pick<Account, 'cash' | 'asset'>,
-  opening: Pick<OpeningBalance, 'cash' | 'asset' | 'price'>,
+  opening: Pick<OpeningBalance, 'cash' | 'asset' | 'referencePrice'>,
   price: number | null,
 ): Performance | null {
-  if (price === null || opening.price === null) {
+  if (price === null || opening.referencePrice === null) {
     return null;
   }
   const value = valueAt(price, sum(cash.available, cash.reserved), sum(asset.available, asset.reserved));
-  const openingValue = valueAt(opening.price, BigInt(opening.cash), BigInt(opening.asset));
+  const openingValue = valueAt(opening.referencePrice, BigInt(opening.cash), BigInt(opening.asset));
   if (openingValue === 0n) {
     return null;
   }

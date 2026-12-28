@@ -224,6 +224,7 @@ export class MarketFeed implements StateListener {
           type: 'snapshot',
           channel: 'trades',
           sequence: this.#tradeSequence,
+          referencePrice: state.referencePrice,
           trades: state.exchange.recentTrades(SNAPSHOT_TRADES).reverse(),
         };
       case 'candles':
@@ -263,6 +264,10 @@ export class MarketFeed implements StateListener {
   #publishTrades(): void {
     const trades = this.#pendingTrades;
     this.#pendingTrades = [];
+    if (trades.length === 0) {
+      return;
+    }
+    const referencePrice = this.#state?.referencePrice ?? null;
     for (let start = 0; start < trades.length; start += MAX_TRADES_PER_MESSAGE) {
       const part = trades.slice(start, start + MAX_TRADES_PER_MESSAGE);
       const previous = this.#tradeSequence;
@@ -272,6 +277,7 @@ export class MarketFeed implements StateListener {
         channel: 'trades',
         previous,
         sequence: this.#tradeSequence,
+        referencePrice,
         trades: part,
       });
     }
@@ -422,6 +428,8 @@ export class MarketFeed implements StateListener {
       price,
       quantity,
       status,
+      ...(status === 'cancelled' &&
+        placement.cancelReason !== undefined && { cancelReason: placement.cancelReason }),
       filledQuantity,
       remainingQuantity,
     });

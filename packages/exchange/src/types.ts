@@ -20,6 +20,11 @@ export interface PlaceOrderCommand {
   /** Limit price in ticks, or `null` for market orders. */
   readonly price: number | null;
   readonly quantity: number;
+  /**
+   * Set only on commands from before self-trades were prevented, so that they
+   * have the same result as they had then.
+   */
+  readonly allowSelfTrade?: true;
 }
 
 export interface CancelOrderCommand {
@@ -71,8 +76,13 @@ export interface Placement {
   readonly side: Side;
   readonly price: number | null;
   readonly quantity: number;
-  /** `cancelled` means that an IOC or market order had an unfilled remainder. */
+  /** `cancelled` means that a remainder was neither filled nor put in the book. */
   readonly status: 'open' | 'filled' | 'cancelled' | 'rejected';
+  /**
+   * Present only if the remainder was cancelled because it would have traded with
+   * an order of the same account. Otherwise there was nothing left to trade with.
+   */
+  readonly cancelReason?: 'selfTrade';
   readonly filledQuantity: number;
   readonly fills: readonly Fill[];
   /** Set only when the status is `rejected`. */

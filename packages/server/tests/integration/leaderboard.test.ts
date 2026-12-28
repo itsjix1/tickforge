@@ -51,7 +51,7 @@ it('ranks people and bots separately by their return and shows nothing private',
   await placeOrder(url, bot, limit('a', 'sell', 200, 1));
   await placeOrder(url, buyer, limit('b', 'buy', 200, 1));
   const late = await openAccount(url);
-  expect((await profileOf(url, late)).opening.price).toBe(200);
+  expect((await profileOf(url, late)).opening).toMatchObject({ price: 200, referencePrice: 100 });
   await new Promise((resolve) => setTimeout(resolve, 1_100));
 
   const names = {
@@ -60,16 +60,17 @@ it('ranks people and bots separately by their return and shows nothing private',
     bot: (await profileOf(url, bot)).name,
   };
   const expected = {
-    price: 200,
+    // One unit at 200 does not change what everybody's assets are worth.
+    price: 100,
     people: [
-      // 300 in cash and 16 assets, then 1500 in cash and 5 assets.
-      { rank: 1, name: names.buyer, returnBps: 7_500 },
-      { rank: 2, name: names.seller, returnBps: 2_500 },
+      // 1500 in cash and 5 assets, then 300 in cash and 16 assets.
+      { rank: 1, name: names.seller, returnBps: 0 },
+      { rank: 2, name: names.buyer, returnBps: -500 },
     ],
-    bots: [{ rank: 1, name: names.bot, returnBps: 5_000 }],
+    bots: [{ rank: 1, name: names.bot, returnBps: 500 }],
   };
   expect(await leaderboardOf(url)).toEqual({ ...expected, you: null });
-  expect((await leaderboardOf(url, seller)).you).toEqual({ ...expected.people[1], kind: 'person' });
+  expect((await leaderboardOf(url, seller)).you).toEqual({ ...expected.people[0], kind: 'person' });
   expect((await leaderboardOf(url, bot)).you).toEqual({ ...expected.bots[0], kind: 'bot' });
   expect((await leaderboardOf(url, idle)).you).toBeNull();
   const refused = await call(url, 'GET', '/v1/leaderboard', { token: `tf_${'a'.repeat(43)}` });
@@ -111,7 +112,13 @@ it('reads logs from before profiles existed', async () => {
     accountId: 1,
     name: expect.stringMatching(/^\w+ \w+ \d{3}$/) as string,
     kind: 'person',
-    opening: { cash: 1_000, asset: 10, price: null, timestamp: 1_700_000_000_000 },
+    opening: {
+      cash: 1_000,
+      asset: 10,
+      price: null,
+      referencePrice: null,
+      timestamp: 1_700_000_000_000,
+    },
   });
   const { body } = await call(url, 'POST', '/v1/account/bot', { token });
   expect(body).toMatchObject({ kind: 'bot' });

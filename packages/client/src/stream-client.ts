@@ -64,6 +64,8 @@ export interface StreamHandlers {
     readonly trades: readonly Trade[];
     readonly missed: number;
     readonly isInitial: boolean;
+    /** Current price for valuations. */
+    readonly referencePrice: number | null;
   }): void;
   /** Each candle replaces the one with its open time, or all if `isSnapshot`. */
   onCandles?(event: {
@@ -374,7 +376,12 @@ export class StreamClient {
         break;
       case 'trades':
         this.#lastTradeId = message.sequence;
-        this.#handlers.onTrades?.({ trades: message.trades, missed: 0, isInitial: false });
+        this.#handlers.onTrades?.({
+          trades: message.trades,
+          missed: 0,
+          isInitial: false,
+          referencePrice: message.referencePrice,
+        });
         break;
       case 'candles': {
         const { interval, candles } = message;
@@ -434,18 +441,18 @@ export class StreamClient {
   }
 
   /** Reports the trades of a snapshot that were not reported before. */
-  #continueTrades({ sequence, trades }: TradesSnapshot): void {
+  #continueTrades({ sequence, trades, referencePrice }: TradesSnapshot): void {
     const last = this.#lastTradeId;
     this.#lastTradeId = sequence;
     // A lower ID than before means that the server has a new, empty log.
     if (last === null || sequence < last) {
-      this.#handlers.onTrades?.({ trades, missed: 0, isInitial: true });
+      this.#handlers.onTrades?.({ trades, missed: 0, isInitial: true, referencePrice });
       return;
     }
     const fresh = trades.filter((trade) => trade.tradeId > last);
     if (fresh.length > 0) {
       const missed = sequence - last - fresh.length;
-      this.#handlers.onTrades?.({ trades: fresh, missed, isInitial: false });
+      this.#handlers.onTrades?.({ trades: fresh, missed, isInitial: false, referencePrice });
     }
   }
 

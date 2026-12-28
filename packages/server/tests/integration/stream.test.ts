@@ -82,6 +82,7 @@ describe('public channels', () => {
     const proxy = await DatabaseProxy.start(databaseUrl);
     const { url } = await startTestServer(proxy.url, FAST);
     const account = await openAccount(url);
+    const buyer = await openAccount(url);
     await placeOrder(url, account, limit('sell', 10, 5));
     await sleep(50);
     const probe = await (await StreamProbe.open(url)).authenticate(account.token);
@@ -91,8 +92,8 @@ describe('public channels', () => {
     const count = () => (['book', 'trades', 'account'] as const).map((c) => probe.of(c).length);
 
     proxy.holdResponses();
-    const pending = placeOrder(url, account, limit('buy', 10, 2));
-    await waitUntil('it is in the log', async () => (await readLog(databaseUrl)).length === 3);
+    const pending = placeOrder(url, buyer, limit('buy', 10, 2));
+    await waitUntil('it is in the log', async () => (await readLog(databaseUrl)).length === 4);
     await sleep(200);
     expect(count()).toEqual([1, 1, 1]);
 
@@ -105,8 +106,8 @@ describe('public channels', () => {
     const { url } = await startTestServer(await createDatabase(), {
       STREAM_BOOK_INTERVAL_MS: '400',
     });
-    const account = await openAccount(url);
-    await placeOrder(url, account, limit('sell', 10, 1_000));
+    const [seller, buyer] = [await openAccount(url), await openAccount(url)];
+    await placeOrder(url, seller, limit('sell', 10, 1_000));
     await sleep(500);
     const probe = await StreamProbe.open(url);
     await probe.subscribe({ channel: 'book' });
@@ -114,7 +115,7 @@ describe('public channels', () => {
 
     const start = Date.now();
     for (let i = 1; i <= 60; i += 1) {
-      await placeOrder(url, account, limit('buy', 10, i % 7 === 0 ? 2 : 1));
+      await placeOrder(url, buyer, limit('buy', 10, i % 7 === 0 ? 2 : 1));
     }
     const intervals = Math.ceil((Date.now() - start) / 400);
     await sleep(500);
@@ -229,7 +230,7 @@ describe('account channel', () => {
     const first = await startTestServer(databaseUrl, FAST);
     const account = await openAccount(first.url);
     await placeOrder(first.url, account, limit('sell', 10, 5));
-    await placeOrder(first.url, account, limit('buy', 10, 2));
+    await placeOrder(first.url, await openAccount(first.url), limit('buy', 10, 2));
     await first.close();
 
     const { url } = await startTestServer(databaseUrl, FAST);
@@ -241,10 +242,7 @@ describe('account channel', () => {
         account: { asset: { reserved: 3 } },
         openOrders: [{ price: 10, quantity: 5, remainingQuantity: 3 }],
         hasMoreOrders: false,
-        recentFills: [
-          { tradeId: 1, side: 'sell', role: 'maker' },
-          { tradeId: 1, side: 'buy', role: 'taker' },
-        ],
+        recentFills: [{ tradeId: 1, side: 'sell', role: 'maker' }],
       },
     ]);
   });

@@ -26,7 +26,10 @@ export const LARGE: Ranges = {
   maxAsset: Math.floor(Number.MAX_SAFE_INTEGER / ACCOUNTS),
 };
 
-/** Logs that open accounts and then mix orders, cancels and reused IDs. */
+/**
+ * Logs that open accounts and then mix orders, cancels and reused IDs. Orders from
+ * before self-trades were prevented are mixed with new ones.
+ */
 export const commandLog = ({ maxPrice, maxQuantity, maxCash, maxAsset }: Ranges) => {
   const price = fc.integer({ min: 1, max: maxPrice });
   const quantity = fc.integer({ min: 1, max: maxQuantity });
@@ -84,18 +87,24 @@ export const commandLog = ({ maxPrice, maxQuantity, maxCash, maxAsset }: Ranges)
     { minLength: ACCOUNTS, maxLength: ACCOUNTS },
   );
   const activity = fc.array(
-    fc.oneof(
-      { weight: 12, arbitrary: priced },
-      { weight: 3, arbitrary: market },
-      { weight: 1, arbitrary: reusedId },
-      { weight: 5, arbitrary: cancel },
-    ),
+    fc.record({
+      draft: fc.oneof(
+        { weight: 12, arbitrary: priced },
+        { weight: 3, arbitrary: market },
+        { weight: 1, arbitrary: reusedId },
+        { weight: 5, arbitrary: cancel },
+      ),
+      isOld: fc.boolean(),
+    }),
     { maxLength: 100, size: 'max' },
   );
-  return fc
-    .tuple(openings, activity)
-    .map(([accounts, drafts]) => [
-      ...accounts,
-      ...drafts.map((draft, index) => draft(accounts.length + index + 1)),
-    ]);
+  return fc.tuple(openings, activity).map(([accounts, drafts]) => [
+    ...accounts,
+    ...drafts.map(({ draft, isOld }, index): ExchangeCommand => {
+      const command = draft(accounts.length + index + 1);
+      return command.type === 'placeOrder' && isOld
+        ? { ...command, allowSelfTrade: true }
+        : command;
+    }),
+  ]);
 };

@@ -5,7 +5,7 @@ const balance = (cash: number, asset: number, reservedCash = 0, reservedAsset = 
   cash: { available: cash, reserved: reservedCash },
   asset: { available: asset, reserved: reservedAsset },
 });
-const opening = { cash: 1_000, asset: 10, price: 100 };
+const opening = { cash: 1_000, asset: 10, referencePrice: 100 };
 
 describe('performanceOf', () => {
   it('compares the total value with the opening value', () => {
@@ -37,13 +37,13 @@ describe('performanceOf', () => {
 
   it('stays exact beyond the safe integer range', () => {
     const most = Number.MAX_SAFE_INTEGER;
-    const result = performanceOf(balance(most, most), { cash: most, asset: most, price: 1 }, 1_000_000_000);
+    const result = performanceOf(balance(most, most), { cash: most, asset: most, referencePrice: 1 }, 1_000_000_000);
     expect(result?.value).toBe(BigInt(most) + BigInt(most) * 1_000_000_000n);
   });
 
   it('has no result without a price or an opening value', () => {
     expect(performanceOf(balance(1, 1), opening, null)).toBeNull();
-    expect(performanceOf(balance(1, 1), { ...opening, price: null }, 5)).toBeNull();
-    expect(performanceOf(balance(1, 1), { cash: 0, asset: 0, price: 5 }, 5)).toBeNull();
+    expect(performanceOf(balance(1, 1), { ...opening, referencePrice: null }, 5)).toBeNull();
+    expect(performanceOf(balance(1, 1), { cash: 0, asset: 0, referencePrice: 5 }, 5)).toBeNull();
   });
 });

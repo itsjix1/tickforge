@@ -12,7 +12,7 @@ function ValueCard() {
   const session = useSession();
   const account = useSlice(session.account);
   const profile = useSlice(session.profile);
-  const price = useSlice(session.lastPrice);
+  const price = useSlice(session.referencePrice);
   if (account === null || profile === null) {
     return (
       <section className="value-card">
@@ -115,7 +115,7 @@ export function PortfolioScreen() {
   const text = useText().portfolio;
   const session = useSession();
   const account = useSlice(session.account);
-  const price = useSlice(session.lastPrice);
+  const price = useSlice(session.referencePrice);
   const units =
     account === null ? 0n : BigInt(account.asset.available) + BigInt(account.asset.reserved);
   return (

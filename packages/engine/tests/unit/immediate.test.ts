@@ -81,3 +81,37 @@ describe('market orders', () => {
     expect(engine.depth().asks).toEqual([{ price: 100, quantity: 5, orderCount: 1 }]);
   });
 });
+
+describe('refused makers', () => {
+  it.each([
+    ['limit', limit(4, 'buy', 102, 9)],
+    ['IOC', ioc(4, 'buy', 102, 9)],
+    ['market', market(4, 'buy', 9)],
+  ] as const)('end a %s order without skipping or resting', (_name, command) => {
+    const engine = engineWith(
+      limit(1, 'sell', 100, 2),
+      limit(2, 'sell', 101, 3),
+      limit(3, 'sell', 101, 4),
+    );
+
+    const events = engine.submit(command, (makerOrderId) => makerOrderId !== 2);
+
+    expect(trades(events)).toEqual(['100x2 (1)']);
+    expect(events.at(-1)).toMatchObject({ type: 'cancelled', quantity: 7, reason: 'refusedMaker' });
+    expect(engine.snapshot()).toMatchObject({
+      bids: [],
+      asks: [{ price: 101, orders: [{ orderId: 2, remaining: 3 }, { orderId: 3, remaining: 4 }] }],
+    });
+  });
+
+  it('do not matter behind the price or the quantity of an order', () => {
+    const engine = engineWith(limit(1, 'sell', 100, 2), limit(2, 'sell', 101, 3));
+    const refuseSecond = (makerOrderId: number) => makerOrderId !== 2;
+
+    expect(engine.submit(market(3, 'buy', 1), refuseSecond)).toHaveLength(2);
+    expect(engine.submit(limit(4, 'buy', 100, 5), refuseSecond).at(-1)).toMatchObject({
+      type: 'rested',
+      quantity: 4,
+    });
+  });
+});

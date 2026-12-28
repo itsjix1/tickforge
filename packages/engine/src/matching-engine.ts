@@ -5,10 +5,11 @@ import type {
   CancelCommand,
   Command,
   Depth,
-  DepthLevel,
   EngineEvent,
   EngineSnapshot,
+  MakerCheck,
   OrderCommand,
+  RestingOrderView,
   Side,
 } from './types.ts';
 import { engineError, isValidOrderId, validateCommand } from './validation.ts';
@@ -37,13 +38,16 @@ export class MatchingEngine {
   /**
    * Applies one command and returns its events in order. Invalid commands yield
    * a single `rejected` event and leave the book unchanged.
+   *
+   * Matching stops at the first resting order that `mayTradeWith` refuses, and
+   * the remainder is cancelled. It cannot rest, as it would cross the book.
    */
-  submit(command: Command): EngineEvent[] {
+  submit(command: Command, mayTradeWith?: MakerCheck): EngineEvent[] {
     const error = validateCommand(command);
     if (error !== null) {
       return [this.#reject(command, error)];
     }
-    return command.type === 'cancel' ? this.#cancel(command) : this.#place(command);
+    return command.type === 'cancel' ? this.#cancel(command) : this.#place(command, mayTradeWith);
   }
 
   get openOrderCount(): number {
@@ -59,11 +63,11 @@ export class MatchingEngine {
   }
 
   /**
-   * Visits the aggregated levels of one side lazily, best price first. Do not
-   * submit commands while iterating.
+   * Visits the resting orders of one side lazily, in the order in which they
+   * would be matched. Do not submit commands while iterating.
    */
-  levels(side: Side): Iterable<DepthLevel> {
-    return (side === 'buy' ? this.#bids : this.#asks).levels();
+  orders(side: Side): Iterable<RestingOrderView> {
+    return (side === 'buy' ? this.#bids : this.#asks).orders();
   }
 
   /** Aggregated quantities for up to `maxLevels` prices per side. */
@@ -81,7 +85,7 @@ export class MatchingEngine {
     };
   }
 
-  #place(command: OrderCommand): EngineEvent[] {
+  #place(command: OrderCommand, mayTradeWith: MakerCheck | undefined): EngineEvent[] {
     const { type, orderId, side, quantity } = command;
     if (orderId <= this.#lastOrderId) {
       return [
@@ -109,12 +113,12 @@ export class MatchingEngine {
       },
     ];
 
-    const remaining = this.#match(orderId, side, price, quantity, events);
+    const { remaining, isRefused } = this.#match(command, price, mayTradeWith, events);
     if (remaining === 0) {
       return events;
     }
 
-    if (command.type === 'limit') {
+    if (command.type === 'limit' && !isRefused) {
       const own = side === 'buy' ? this.#bids : this.#asks;
       this.#openOrders.set(orderId, own.append(orderId, command.price, remaining));
       events.push({
@@ -132,20 +136,19 @@ export class MatchingEngine {
         orderId,
         side,
         quantity: remaining,
-        reason: 'unfilled',
+        reason: isRefused ? 'refusedMaker' : 'unfilled',
       });
     }
     return events;
   }
 
-  /** Trades against the opposite side and returns the unfilled quantity. */
+  /** Trades against the opposite side until nothing is left to trade. */
   #match(
-    takerOrderId: number,
-    takerSide: Side,
+    { orderId: takerOrderId, side: takerSide, quantity }: OrderCommand,
     limit: number | null,
-    quantity: number,
+    mayTradeWith: MakerCheck | undefined,
     events: EngineEvent[],
-  ): number {
+  ): { readonly remaining: number; readonly isRefused: boolean } {
     const opposite = takerSide === 'buy' ? this.#asks : this.#bids;
     let remaining = quantity;
 
@@ -160,6 +163,9 @@ export class MatchingEngine {
       }
       if (maker === null) {
         throw new Error(`Invariant violated: empty price level ${price}`);
+      }
+      if (mayTradeWith?.(maker.id) === false) {
+        return { remaining, isRefused: true };
       }
 
       const traded = Math.min(remaining, maker.remaining);
@@ -181,7 +187,7 @@ export class MatchingEngine {
         takerRemaining: remaining,
       });
     }
-    return remaining;
+    return { remaining, isRefused: false };
   }
 
   #cancel(command: CancelCommand): EngineEvent[] {

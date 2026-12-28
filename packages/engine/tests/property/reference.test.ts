@@ -21,17 +21,21 @@ function aggregate(levels: EngineSnapshot['bids']) {
 
 describe('reference comparison', () => {
   it.each([
-    { book: 'long queues', maxPrice: 12 },
-    { book: 'many price levels', maxPrice: 1_000 },
-  ])('matches the naive matcher after every command: $book', async ({ maxPrice }) => {
+    { book: 'long queues', maxPrice: 12, owners: 0 },
+    { book: 'many price levels', maxPrice: 1_000, owners: 0 },
+    { book: 'refused makers', maxPrice: 12, owners: 3 },
+  ])('matches the naive matcher after every command: $book', async ({ maxPrice, owners }) => {
     await fc.assert(
       fc.property(commandLog(maxPrice), (log) => {
         const engine = new MatchingEngine();
         const reference = new ReferenceMatcher();
 
         for (const command of log) {
-          expect(withoutMessages(engine.submit(command))).toEqual(
-            withoutMessages(reference.submit(command)),
+          // As if the orders belonged to a few owners who must not trade alone.
+          const mayTradeWith = (makerOrderId: number) =>
+            owners === 0 || makerOrderId % owners !== command.orderId % owners;
+          expect(withoutMessages(engine.submit(command, mayTradeWith))).toEqual(
+            withoutMessages(reference.submit(command, mayTradeWith)),
           );
           const expected = reference.snapshot();
           expect(engine.snapshot()).toEqual(expected);

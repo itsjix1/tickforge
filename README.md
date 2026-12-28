@@ -133,10 +133,18 @@ derived from the order in which accounts were opened, so it needs no storage and
 cannot contain text from users.
 
 The return compares the total value of an account with its value when it was opened.
-Assets count at the price of the last trade, then and now. An account opened before
-the first trade starts at the price of that trade. The leaderboard contains only
+Assets count at the reference price, then and now. An account opened before the
+first trade starts at the price of that trade. The leaderboard contains only
 accounts that have traded, and publishes names, ranks and returns but no IDs or
 balances. Amounts are computed exactly with `bigint`.
+
+The **reference price** is the median price of the last 5,000 units traded. Every
+unit counts once, so a trade of a few units at an extreme price does not set it. To
+move it out of the range of recent prices, somebody has to trade more than 2,500
+units at other prices. The window is measured in units and not in time, because a
+single trade after a quiet night would otherwise be alone in it. Until 5,000 units
+were traded, the rest of the window counts as traded at the first price. The
+reference price is computed from the log alone, so a restart does not change it.
 
 ### Errors
 
@@ -273,9 +281,10 @@ keep their accounts. After a crash they cancel leftover orders at the next start
   remainders and price improvement return to the available balance at once.
 - **Market buys** are priced against the current book. If the exact cost exceeds
   the available cash, the whole order is rejected.
-- **Self-trades are allowed.** An account can trade with its own resting orders. It
-  pays itself, so its totals do not change, but the trade is public and counts as
-  volume. The cash must still be available up front.
+- **No self-trades.** If an order would trade with a resting order of the same
+  account, matching stops there. The rest of the incoming order is cancelled with
+  the reason `selfTrade`, also for a limit order, and the resting order stays. What
+  was filled before that point remains filled.
 - **Ownership.** Only the owner can cancel an order. To anyone else it looks as if
   the order did not exist.
 
@@ -284,6 +293,11 @@ keep their accounts. After a crash they cancel leftover orders at the next start
 The only stored state is `command_log`, an append-only table with one versioned
 row per command. Balances, orders, results, candles and token hashes are rebuilt
 from it.
+
+The version of a row also names the rules under which it was executed. In version 1
+an account could trade with itself, since version 2 it cannot. A log may contain
+both, and every row is replayed under its own rules, so a rule can change without
+changing the past.
 
 1. **One order.** A sequencer takes waiting commands in batches and numbers them.
    A command's sequence number is also the ID of the order or account it creates.
@@ -325,6 +339,9 @@ const { events, engine: rebuilt } = replay(commandLog);
   keeps its place. Trades execute at the resting order's price.
 - **Limit** orders rest until filled or cancelled. **IOC** and **market** orders
   never rest; any remainder is cancelled with reason `unfilled`.
+- **Refused makers:** `submit` accepts a function that decides whether the order may
+  trade with a resting order. At the first refusal the remainder is cancelled with
+  reason `refusedMaker`. The exchange uses this against self-trades.
 - **Order IDs** are positive integers assigned by the caller, and each accepted
   order must have a higher ID than the last. This rules out reuse without
   storing every past ID.
@@ -358,6 +375,8 @@ rest are worst case.
   assets are conserved, no balance is negative and reservations equal the open
   orders, both with small numbers and near the limits. Balances and open orders
   are compared with a naive reference model, and replay must give identical state.
+- **Old logs:** a log written by an earlier version, with 42 self-trades, must give
+  exactly the results and the state that were recorded at that time.
 - **API:** integration tests against real PostgreSQL.
 - **Failures:** a proxy between server and database withholds, drops or cuts
   traffic at exact points, for example after a commit but before its confirmation.
@@ -473,6 +492,7 @@ packages/
       server.ts       startup and shutdown order
       sequencer.ts    ordering, batching, idempotency and recovery
       state.ts        exchange, candles and token index, rebuilt from the log
+      reference-price.ts  median price of recent volume, for valuations
       log-format.ts   versioned encoding of commands
       database/       command log, writer lock and migrations
       http/           routes, validation and error format
@@ -506,12 +526,17 @@ packages/
 - **Viewers are counted by what clients say.** The count is a convenience for the
   bots and not protected against false information.
 - **Bots label themselves.** A program that does not is ranked among people.
-- **Returns can be influenced.** They use the last trade price, which anyone can move
-  in a quiet market, for example by trading with themselves.
+- **Returns can still be influenced.** Self-trades are prevented per account, but
+  nothing stops one person from opening two accounts and trading between them. With
+  more than 2,500 units, or patience, they can move the reference price, or pass
+  profits from one account to the other. Every such trade has to cross the orders of
+  others at better prices first, which makes it costly while the bots are quoting.
+- **The reference price lags** behind sudden moves, and the first trade of a market
+  sets it alone until enough units were traded.
 - **An account lives in one browser.** Its token cannot be recovered or moved to another
   device from the interface.
-- **Older servers cannot read newer logs.** Once a log contains a bot label, versions
-  without that command refuse it. Logs from before remain readable.
+- **Older servers cannot read newer logs.** They refuse a log that contains rows of a
+  later version. Logs from before remain readable.
 - **Candles reach back at most 10,000 periods** per interval, about a week for `1m`.
 - **No CORS headers.** Allowed web pages can use the stream, but not yet the HTTP API
   from another origin.
@@ -521,7 +546,7 @@ packages/
   then exits.
 - **Durability is that of PostgreSQL.** The tests kill the server process and break
   connections, but do not simulate power loss or a failing disk.
-- No self-trade prevention, fees, deposits, withdrawals, or amend, stop, post-only,
+- No fees, deposits, withdrawals, or amend, stop, post-only,
   fill-or-kill and iceberg orders.
 - The latency figures come from a closed loop on one machine. They exclude network
   time and understate the delays that clients with a fixed send rate would see.

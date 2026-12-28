@@ -81,6 +81,38 @@ describe.each(ranges)('with $name', ({ arbitrary }) => {
   });
 });
 
+it('never lets an account trade with itself, except in old orders', async () => {
+  let prevented = 0;
+  let allowed = 0;
+  await fc.assert(
+    fc.property(commandLog(SMALL), (log) => {
+      const session = new Session();
+      for (const command of log) {
+        const outcome = session.apply(command);
+        if (outcome.type !== 'orderPlaced' || command.type !== 'placeOrder') {
+          continue;
+        }
+        const { status, cancelReason } = outcome.placement;
+        const isSelfTrade = outcome.executions.some(({ makerOrderId }) => {
+          const maker = log[makerOrderId - 1];
+          return maker?.type === 'placeOrder' && maker.accountId === command.accountId;
+        });
+        if (command.allowSelfTrade === true) {
+          allowed += Number(isSelfTrade);
+          expect(cancelReason).toBeUndefined();
+        } else {
+          prevented += Number(cancelReason === 'selfTrade');
+          expect(isSelfTrade).toBe(false);
+        }
+        expect(cancelReason === undefined || status === 'cancelled').toBe(true);
+      }
+    }),
+    runs,
+  );
+  expect(prevented).toBeGreaterThan(100);
+  expect(allowed).toBeGreaterThan(100);
+});
+
 it('matches a naive reference model after every command', async () => {
   await fc.assert(
     fc.property(commandLog(SMALL), (log) => {

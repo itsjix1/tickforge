@@ -149,6 +149,7 @@ it('reports every trade once across connections and counts those out of reach', 
     type: 'snapshot',
     channel: 'trades',
     sequence,
+    referencePrice: 7,
     trades: ids.map(trade),
   });
   FakeSocket.last.receive(HELLO, snapshot(2, 1, 2), {
@@ -156,6 +157,7 @@ it('reports every trade once across connections and counts those out of reach', 
     channel: 'trades',
     previous: 2,
     sequence: 4,
+    referencePrice: 8,
     trades: [trade(3), trade(4)],
   });
   FakeSocket.last.drop();

@@ -66,7 +66,7 @@ export class Leaderboards {
       this.#cached.state !== state ||
       now - this.#cached.createdAt >= this.#maxAgeMs
     ) {
-      const price = state.lastPrice;
+      const price = state.referencePrice;
       const contenders: Record<AccountKind, Contender[]> = { person: [], bot: [] };
       for (const { accountId, name, kind, opening } of state.tradedProfiles()) {
         const account = state.exchange.account(accountId);

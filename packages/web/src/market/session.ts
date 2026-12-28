@@ -52,6 +52,8 @@ export class MarketSession {
   /** Newest first. */
   readonly trades = new Slice<readonly Trade[] | null>(null);
   readonly lastPrice = new Slice<number | null>(null);
+  /** Price for valuations. */
+  readonly referencePrice = new Slice<number | null>(null);
   readonly account = new Slice<Account | null>(null);
   readonly orders = new Slice<OwnOrders | null>(null);
   /** Newest first. */
@@ -93,10 +95,11 @@ export class MarketSession {
         onBook: ({ bids, asks }) => {
           this.book.set({ bids, asks });
         },
-        onTrades: ({ trades, isInitial }) => {
+        onTrades: ({ trades, isInitial, referencePrice }) => {
           const known = isInitial ? [] : (this.trades.latest ?? []);
           this.trades.set([...trades.toReversed(), ...known].slice(0, KEPT_TRADES));
           this.lastPrice.set(trades.at(-1)?.price ?? null);
+          this.referencePrice.set(referencePrice);
           if (this.profile.latest?.opening.price === null && trades.length > 0) {
             void this.#loadProfile();
           }

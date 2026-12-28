@@ -142,9 +142,12 @@ describe('depth', () => {
     expect(engine.depth(0)).toEqual({ bids: [], asks: [] });
   });
 
-  it('visits the levels of one side lazily', () => {
-    expect([...engine.levels('buy')]).toEqual(engine.depth().bids);
-    const [best] = engine.levels('sell');
-    expect(best).toEqual({ price: 101, quantity: 4, orderCount: 1 });
+  it('visits the orders of one side in the sequence in which they would trade', () => {
+    const { bids, asks } = engine.snapshot();
+    for (const [side, levels] of [['buy', bids], ['sell', asks]] as const) {
+      expect([...engine.orders(side)]).toEqual(
+        levels.flatMap(({ price, orders }) => orders.map((order) => ({ ...order, price }))),
+      );
+    }
   });
 });

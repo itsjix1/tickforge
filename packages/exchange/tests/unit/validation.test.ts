@@ -106,10 +106,11 @@ it('refuses a log with a gap or a repeated sequence', () => {
 
 it('keeps a bounded list of recent trades, newest first', () => {
   const session = new Session();
-  const account = session.open(1_000_000, 1_000_000);
+  const seller = session.open(0, 1_000_000);
+  const buyer = session.open(1_000_000, 0);
   for (let i = 0; i < 2_500; i += 1) {
-    session.place(account, 'limit', 'sell', 10, 1);
-    session.place(account, 'limit', 'buy', 10, 1);
+    session.place(seller, 'limit', 'sell', 10, 1);
+    session.place(buyer, 'limit', 'buy', 10, 1);
   }
   const trades = session.exchange.recentTrades(Number.POSITIVE_INFINITY);
   expect(trades).toHaveLength(MAX_RECENT_TRADES);
@@ -118,7 +119,7 @@ it('keeps a bounded list of recent trades, newest first', () => {
     price: 10,
     quantity: 1,
     takerSide: 'buy',
-    timestamp: 50_010,
+    timestamp: 50_020,
   });
   expect(trades.at(-1)?.tradeId).toBe(1_501);
   expect(session.exchange.recentTrades(2).map((trade) => trade.tradeId)).toEqual([2_500, 2_499]);

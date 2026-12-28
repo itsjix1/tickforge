@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { decodeCommand } from '../../src/log-format.ts';
+import { decodeCommand, LOG_VERSION } from '../../src/log-format.ts';
 import { ServerState } from '../../src/state.ts';
 
 /**
@@ -14,7 +14,7 @@ const golden = JSON.parse(
   outcomes: {
     executions?: { makerOrderId: number }[];
   }[];
-  expected: Record<string, unknown>;
+  expected: { profiles: { accountId: number; opening: object }[] };
 };
 
 /** Everything the state holds, as it would look in JSON. */
@@ -36,6 +36,20 @@ function describeState(state: ServerState): unknown {
   );
 }
 
+/** The reference price is derived from the log, but was not yet at that time. */
+function withReferencePrices(state: ServerState, expected: (typeof golden)['expected']) {
+  return {
+    ...expected,
+    profiles: expected.profiles.map((profile) => ({
+      ...profile,
+      opening: {
+        ...profile.opening,
+        referencePrice: state.profile(profile.accountId)?.opening.referencePrice,
+      },
+    })),
+  };
+}
+
 it('replays a log of version 1 to exactly the state of its time', () => {
   const state = new ServerState();
   let selfTrades = 0;
@@ -54,7 +68,26 @@ it('replays a log of version 1 to exactly the state of its time', () => {
       }
     }
   });
-  expect(describeState(state)).toEqual(golden.expected);
+  expect(describeState(state)).toEqual(withReferencePrices(state, golden.expected));
   // Otherwise the log would not show that such trades are still replayed.
   expect(selfTrades).toBe(42);
+});
+
+it('prevents the same self-trades in a log of the current version', () => {
+  const state = new ServerState();
+  let prevented = 0;
+  golden.rows.forEach(([timestamp, payload], index) => {
+    const outcome = state.apply({
+      sequence: index + 1,
+      timestamp,
+      command: decodeCommand(LOG_VERSION, payload),
+    });
+    if (outcome.type === 'orderPlaced') {
+      prevented += Number(outcome.placement.cancelReason === 'selfTrade');
+      for (const { makerOrderId } of outcome.executions) {
+        expect(golden.rows[makerOrderId - 1]?.[1].accountId).not.toBe(payload.accountId);
+      }
+    }
+  });
+  expect(prevented).toBeGreaterThan(10);
 });

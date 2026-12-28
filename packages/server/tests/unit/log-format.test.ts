@@ -29,12 +29,18 @@ describe('log format', () => {
     expect(decodeCommand(LOG_VERSION, JSON.parse(encodeCommand(command)))).toEqual(command);
   });
 
+  it('marks orders of version 1, when an account could trade with itself', () => {
+    expect(decodeCommand(1, order)).toEqual({ ...order, allowSelfTrade: true });
+    expect(decodeCommand(1, { type: 'declareBot', accountId: 1 })).toEqual(commands[4]);
+  });
+
   it('writes known fields only', () => {
     const extended = { ...order, token: 'secret' };
     expect(encodeCommand(extended)).not.toContain('secret');
   });
 
   it.each([
+    [0, order],
     [LOG_VERSION + 1, order],
     [LOG_VERSION, null],
     [LOG_VERSION, 'text'],

@@ -4,6 +4,7 @@ import type {
   EngineEvent,
   EngineSnapshot,
   LevelSnapshot,
+  MakerCheck,
   OrderCommand,
   Side,
 } from '../../src/index.ts';
@@ -27,8 +28,8 @@ export class ReferenceMatcher {
   #lastSequence = 0;
   #lastOrderId = 0;
 
-  submit(command: Command): EngineEvent[] {
-    return this.#apply(command).map((event) => {
+  submit(command: Command, mayTradeWith: MakerCheck = () => true): EngineEvent[] {
+    return this.#apply(command, mayTradeWith).map((event) => {
       this.#lastSequence += 1;
       return { ...event, sequence: this.#lastSequence };
     });
@@ -43,7 +44,7 @@ export class ReferenceMatcher {
     };
   }
 
-  #apply(command: Command): WithoutSequence<EngineEvent>[] {
+  #apply(command: Command, mayTradeWith: MakerCheck): WithoutSequence<EngineEvent>[] {
     const { orderId } = command;
     if (!(Number.isInteger(orderId) && orderId > 0)) {
       return [rejection(null, 'INVALID_ORDER_ID')];
@@ -81,6 +82,16 @@ export class ReferenceMatcher {
       const maker = this.#nextMaker(command);
       if (maker === undefined) {
         break;
+      }
+      if (!mayTradeWith(maker.orderId)) {
+        events.push({
+          type: 'cancelled',
+          orderId,
+          side,
+          quantity: remaining,
+          reason: 'refusedMaker',
+        });
+        return events;
       }
       const traded = Math.min(remaining, maker.remaining);
       remaining -= traded;

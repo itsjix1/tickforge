@@ -143,6 +143,8 @@ export const en = {
     resting: (quantity: string) => `${quantity} waiting in the book`,
     unfilled: (quantity: string) => `${quantity} not filled and cancelled`,
     nothingFilled: 'Nothing was filled. The other side of the book was empty.',
+    ownOrderNext: (quantity: string) =>
+      `${quantity} cancelled, because your own order was next in the book. You cannot trade with yourself.`,
   },
 
   errors: {
@@ -209,7 +211,7 @@ export const en = {
     reservedNote:
       'Reserved amounts are set aside for your open orders. Cancel an order to get them back.',
     method:
-      'Your units are valued at the last trade price. The result includes price changes of the units you started with.',
+      'Your units are valued at the median price of the last 5,000 units traded, so one small trade cannot change your result. The result includes price changes of the units you started with.',
     loading: 'Loading your portfolio',
     name: 'Your name in this market',
   },

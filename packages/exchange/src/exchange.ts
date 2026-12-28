@@ -1,4 +1,4 @@
-import { MatchingEngine, type Depth, type TradeEvent } from '@tickforge/engine';
+import { MatchingEngine, type Depth, type MakerCheck, type TradeEvent } from '@tickforge/engine';
 import {
   release,
   reserve,
@@ -49,7 +49,9 @@ const DEFAULT_LIMITS: ExchangeLimits = { maxAccounts: 1_000_000, maxOrders: 16_0
  * Every balance is a safe integer: balances are never negative and their sum
  * equals the issued supply, which is itself kept within the safe range.
  *
- * Self-trades are allowed. An account that trades with itself pays itself, so
+ * An account cannot trade with itself. If an order would match a resting order of
+ * its own account, the rest of it is cancelled and the resting order stays. The
+ * exception are commands with `allowSelfTrade`. There the account pays itself, so
  * its totals do not change and the reservations of both orders are consumed.
  */
 export class Exchange {
@@ -223,11 +225,14 @@ export class Exchange {
 
     // From here on the result is remembered, including business rejections.
     const refusal = invalid ?? this.#reserveFunds(account, command);
-    const { status, executions } =
+    const { status, cancelReason, executions }: ExecutionResult =
       refusal === null
         ? this.#execute(orderId, timestamp, account, command)
         : { status: 'rejected' as const, executions: [] };
-    const placement = describePlacement(orderId, command, status, executions, refusal);
+    const placement: Placement = {
+      ...describePlacement(orderId, command, status, executions, refusal),
+      ...(cancelReason !== undefined && { cancelReason }),
+    };
     account.placements.set(command.clientOrderId, placement);
     return { type: 'orderPlaced', placement, executions };
   }
@@ -244,7 +249,7 @@ export class Exchange {
     }
     const cost =
       price === null
-        ? this.#marketBuyCost(quantity, account.cash.available)
+        ? this.#marketBuyCost(account, command)
         : price * quantity;
     if (cost > account.cash.available) {
       return rejection('INSUFFICIENT_CASH', 'Order cost exceeds the available cash balance');
@@ -254,21 +259,32 @@ export class Exchange {
   }
 
   /**
-   * Exact cost of filling as much of `quantity` as the book offers. Stops once
-   * the cost is above `budget`, which also keeps the sum within safe range.
+   * Exact cost of filling as much of the order as the book offers. Stops once the
+   * account cannot pay, which also keeps the sum within safe range.
    */
-  #marketBuyCost(quantity: number, budget: number): number {
+  #marketBuyCost(account: Account, command: PlaceOrderCommand): number {
+    const mayTradeWith = this.#makerCheck(account, command);
     let cost = 0;
-    let remaining = quantity;
-    for (const level of this.#engine.levels('sell')) {
-      const filled = Math.min(remaining, level.quantity);
-      cost += level.price * filled;
+    let remaining = command.quantity;
+    for (const maker of this.#engine.orders('sell')) {
+      if (mayTradeWith?.(maker.orderId) === false) {
+        break;
+      }
+      const filled = Math.min(remaining, maker.remaining);
+      cost += maker.price * filled;
       remaining -= filled;
-      if (remaining === 0 || cost > budget) {
+      if (remaining === 0 || cost > account.cash.available) {
         break;
       }
     }
     return cost;
+  }
+
+  /** Keeps an account from trading with itself. */
+  #makerCheck(account: Account, { allowSelfTrade }: PlaceOrderCommand): MakerCheck | undefined {
+    return allowSelfTrade === true
+      ? undefined
+      : (makerOrderId) => this.#orders.get(makerOrderId)?.account !== account;
   }
 
   #execute(
@@ -276,7 +292,7 @@ export class Exchange {
     timestamp: number,
     account: Account,
     command: PlaceOrderCommand,
-  ): { status: Placement['status']; executions: Execution[] } {
+  ): ExecutionResult {
     const { clientOrderId, orderType, side, price, quantity } = command;
     const order: Order = {
       id: orderId,
@@ -289,19 +305,16 @@ export class Exchange {
     };
     this.#orders.set(orderId, order);
 
-    const events =
+    const events = this.#engine.submit(
       price === null
-        ? this.#engine.submit({ type: 'market', orderId, side, quantity })
-        : this.#engine.submit({
-            type: orderType === 'ioc' ? 'ioc' : 'limit',
-            orderId,
-            side,
-            price,
-            quantity,
-          });
+        ? { type: 'market', orderId, side, quantity }
+        : { type: orderType === 'ioc' ? 'ioc' : 'limit', orderId, side, price, quantity },
+      this.#makerCheck(account, command),
+    );
 
     const executions: Execution[] = [];
     let status: Placement['status'] = 'filled';
+    let cancelReason: Placement['cancelReason'];
     for (const event of events) {
       switch (event.type) {
         case 'accepted':
@@ -316,12 +329,15 @@ export class Exchange {
         case 'cancelled':
           releaseRemainder(order);
           status = 'cancelled';
+          if (event.reason === 'refusedMaker') {
+            cancelReason = 'selfTrade';
+          }
           break;
         case 'rejected':
           throw new InvariantError(`Engine rejected order ${orderId}: ${event.error.code}`);
       }
     }
-    return { status, executions };
+    return { status, cancelReason, executions };
   }
 
   /** Exchanges cash for assets between the taker and the resting order. */
@@ -379,6 +395,12 @@ export class Exchange {
     releaseRemainder(order);
     return { type: 'orderCancelled', cancellation: { orderId, cancelledQuantity } };
   }
+}
+
+interface ExecutionResult {
+  readonly status: Placement['status'];
+  readonly cancelReason?: Placement['cancelReason'] | undefined;
+  readonly executions: readonly Execution[];
 }
 
 function reject(code: RejectionCode, message: string): Outcome {

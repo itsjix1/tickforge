@@ -35,6 +35,19 @@ export interface CancelCommand {
   readonly orderId: number;
 }
 
+/**
+ * Decides whether the incoming order may trade with a resting order. It must
+ * depend only on earlier commands, so that a log always replays to equal state.
+ */
+export type MakerCheck = (makerOrderId: number) => boolean;
+
+/** One resting order, as seen by `MatchingEngine.orders`. */
+export interface RestingOrderView {
+  readonly orderId: number;
+  readonly price: number;
+  readonly remaining: number;
+}
+
 export type OrderCommand = LimitCommand | IocCommand | MarketCommand;
 export type Command = OrderCommand | CancelCommand;
 
@@ -79,8 +92,11 @@ export interface CancelledEvent {
   readonly side: Side;
   /** Quantity that was still open and will never trade. */
   readonly quantity: number;
-  /** `unfilled` marks the remainder of an IOC or market order. */
-  readonly reason: 'requested' | 'unfilled';
+  /**
+   * `unfilled` marks the remainder of an IOC or market order, `refusedMaker` the
+   * remainder of any order that met a resting order it must not trade with.
+   */
+  readonly reason: 'requested' | 'unfilled' | 'refusedMaker';
 }
 
 export interface RejectedEvent {

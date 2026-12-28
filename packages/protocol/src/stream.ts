@@ -140,12 +140,15 @@ export interface BookUpdate extends Update {
 /** The sequence is the ID of the last trade. Trades are ordered by ID. */
 export interface TradesSnapshot extends Snapshot {
   readonly channel: 'trades';
+  /** Current price for valuations. It changes only when there are new trades. */
+  readonly referencePrice: number | null;
   readonly trades: readonly Trade[];
 }
 
 /** Contains every trade after `previous`. */
 export interface TradesUpdate extends Update {
   readonly channel: 'trades';
+  readonly referencePrice: number | null;
   readonly trades: readonly Trade[];
 }
 
@@ -192,6 +195,8 @@ export interface OrderUpdate {
   readonly price: number | null;
   readonly quantity: number;
   readonly status: 'open' | 'filled' | 'cancelled';
+  /** As in `OrderResult`. */
+  readonly cancelReason?: 'selfTrade';
   readonly filledQuantity: number;
   /** Quantity still on the book. Zero unless the order is open. */
   readonly remainingQuantity: number;

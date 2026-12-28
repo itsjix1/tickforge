@@ -8,6 +8,7 @@ import {
 import { CandleSeries } from './candles.ts';
 import type { LogEntry } from './log-format.ts';
 import { accountName } from './names.ts';
+import { ReferencePrice } from './reference-price.ts';
 
 /** Outcomes of the exchange, and of commands that do not concern it. */
 export type ServerOutcome = Outcome | { readonly type: 'botDeclared' };
@@ -23,6 +24,7 @@ export class ServerState {
   readonly #accountsByTokenHash = new Map<string, number>();
   readonly #fillsByAccount = new Map<number, AccountFill[]>();
   readonly #profiles = new Map<number, AccountProfile>();
+  readonly #referencePrice = new ReferencePrice();
   #lastPrice: number | null = null;
 
   apply(entry: LogEntry): ServerOutcome {
@@ -43,7 +45,13 @@ export class ServerState {
         accountId,
         name: accountName(this.#profiles.size),
         kind: 'person',
-        opening: { cash: command.cash, asset: command.asset, price: this.#lastPrice, timestamp },
+        opening: {
+          cash: command.cash,
+          asset: command.asset,
+          price: this.#lastPrice,
+          referencePrice: this.referencePrice,
+          timestamp,
+        },
       });
     } else if (outcome.type === 'orderPlaced') {
       for (const { accountId, fill } of this.fillsOf(outcome)) {
@@ -54,6 +62,7 @@ export class ServerState {
           this.#setFirstPrice(trade.price);
         }
         this.#lastPrice = trade.price;
+        this.#referencePrice.add(trade.price, trade.quantity);
         this.candles['1m'].add(trade);
         this.candles['5m'].add(trade);
         this.candles['15m'].add(trade);
@@ -69,6 +78,11 @@ export class ServerState {
   /** Price of the last trade. */
   get lastPrice(): number | null {
     return this.#lastPrice;
+  }
+
+  /** Price for valuations, which a single small trade cannot set. */
+  get referencePrice(): number | null {
+    return this.#referencePrice.price;
   }
 
   profile(accountId: number): AccountProfile | null {
@@ -116,7 +130,10 @@ export class ServerState {
   /** Happens once. Accounts opened before had no price to start from. */
   #setFirstPrice(price: number): void {
     for (const [accountId, profile] of this.#profiles) {
-      this.#profiles.set(accountId, { ...profile, opening: { ...profile.opening, price } });
+      this.#profiles.set(accountId, {
+        ...profile,
+        opening: { ...profile.opening, price, referencePrice: price },
+      });
     }
   }
 

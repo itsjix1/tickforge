@@ -69,8 +69,14 @@ test('fills a market order and shows the result', async ({ page, market }) => {
   await expect(activity(page).getByRole('row')).toHaveCount(3);
   await expect(page.getByRole('region', { name: 'Recent trades' }).getByText('101.00')).toBeVisible();
 
-  // 997,990.00 in cash and 10,020 units at 101.00, against 10,000 units at 100.00.
+  // 997,990.00 in cash and 10,020 units, still valued at 100.00 after a small trade.
   await page.getByRole('link', { name: 'Portfolio' }).click();
+  await expect(page.getByText('1,999,990.00')).toBeVisible();
+
+  // Once most of the recent volume was traded at 101.00, so is the portfolio.
+  const buyer = await market.openTrader();
+  await trader.limit('sell', 10_100, 3_000);
+  await buyer.limit('buy', 10_100, 3_000);
   await expect(page.getByText('2,010,010.00')).toBeVisible();
   await expect(page.getByText('+10,010.00')).toBeVisible();
   await expect(page.getByText('(+0.50%)')).toBeVisible();
@@ -175,5 +181,50 @@ for (const reloads of [false, true]) {
     expect(
       await market.query(`SELECT FROM command_log WHERE payload->>'type' = 'placeOrder'`),
     ).toHaveLength(1);
+  });
+}
+
+for (const { language, sell, buy, submit, partly, nothing } of [
+  {
+    language: 'en',
+    sell: 'Sell',
+    buy: 'Buy',
+    submit: 'Place buy order',
+    partly:
+      'Bought 2 at 100.00. 3 cancelled, because your own order was next in the book. You cannot trade with yourself.',
+    nothing: '4 cancelled, because your own order was next in the book. You cannot trade with yourself.',
+  },
+  {
+    language: 'ar',
+    sell: 'بيع',
+    buy: 'شراء',
+    submit: 'تأكيد أمر الشراء',
+    partly:
+      'اشتريت 2 بسعر 100.00. أُلغي 3 لأن الأمر التالي في الدفتر هو أمرك. لا يمكنك التداول مع نفسك.',
+    nothing: 'أُلغي 4 لأن الأمر التالي في الدفتر هو أمرك. لا يمكنك التداول مع نفسك.',
+  },
+]) {
+  test(`explains why an order cannot trade with an own order (${language})`, async ({ page, market }) => {
+    const trader = await market.openTrader();
+    await trader.limit('sell', 10_000, 2);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await joinMarket(page, market.url);
+    if (language === 'ar') {
+      await page.getByRole('button', { name: 'العربية' }).click();
+    }
+    const place = async (side: string, price: string, quantity: string) => {
+      const area = page.locator('.order-card');
+      await area.getByRole('radio', { name: side, exact: true }).check({ force: true });
+      await area.locator('input[type=text]').first().fill(price);
+      await area.locator('input[type=text]').last().fill(quantity);
+      await area.locator('button[type=submit]').click();
+    };
+    await place(sell, '101.00', '5');
+    await expect(page.locator('.form-result')).toContainText('101.00');
+    await place(buy, '105.00', '5');
+    await expect(page.getByText(partly)).toBeVisible();
+    await place(buy, '105.00', '4');
+    await expect(page.getByText(nothing)).toBeVisible();
+    await expect(page.getByRole('button', { name: submit })).toBeVisible();
   });
 }

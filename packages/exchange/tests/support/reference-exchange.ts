@@ -48,7 +48,10 @@ export class ReferenceExchange {
     holder.usedIds.add(command.clientOrderId);
 
     const { side, price, quantity } = command;
-    const makers = this.#matching(side, price);
+    const matching = this.#matching(side, price);
+    const ownOrder =
+      command.allowSelfTrade === true ? -1 : matching.findIndex((maker) => maker.holder === holder);
+    const makers = ownOrder === -1 ? matching : matching.slice(0, ownOrder);
     const { cash, asset } = this.view(holder);
     if (side === 'sell' ? quantity > asset.available : this.#cost(command, makers) > cash.available) {
       return;
@@ -67,7 +70,7 @@ export class ReferenceExchange {
       remaining -= traded;
     }
     this.#open = this.#open.filter((order) => order.remaining > 0);
-    if (remaining > 0 && command.orderType === 'limit' && price !== null) {
+    if (remaining > 0 && ownOrder === -1 && command.orderType === 'limit' && price !== null) {
       this.#open.push({ id: sequence, holder, side, price, remaining });
     }
   }

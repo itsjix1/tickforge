@@ -76,7 +76,13 @@ export interface OrderResult {
   readonly side: Side;
   readonly price: number | null;
   readonly quantity: number;
+  /** `cancelled` means that a remainder was neither filled nor put in the book. */
   readonly status: 'open' | 'filled' | 'cancelled';
+  /**
+   * Present only if the remainder was cancelled because it would have traded with
+   * an order of the same account.
+   */
+  readonly cancelReason?: 'selfTrade';
   readonly filledQuantity: number;
   readonly fills: readonly {
     readonly tradeId: number;

@@ -4,8 +4,14 @@ import type {
   PlaceOrderCommand,
 } from '@tickforge/exchange';
 
-/** Version written to new log rows. Older versions must stay readable. */
-export const LOG_VERSION = 1;
+/**
+ * Version written to new log rows. Older versions must stay readable and must
+ * keep the result that they had when they were written:
+ *
+ * 1. An account could trade with itself.
+ * 2. An order that would trade with its own account is cancelled instead.
+ */
+export const LOG_VERSION = 2;
 
 export interface CreateAccountLogCommand extends CreateAccountCommand {
   /** SHA-256 of the API token, in hex. The token itself is never stored. */
@@ -78,7 +84,7 @@ const FIELDS: Record<LogCommand['type'], Record<string, (value: unknown) => bool
 };
 
 export function decodeCommand(version: number, payload: unknown): LogCommand {
-  if (version !== LOG_VERSION) {
+  if (version !== 1 && version !== LOG_VERSION) {
     throw new CorruptLogError(`Unsupported log version ${version}`);
   }
   if (typeof payload !== 'object' || payload === null) {
@@ -99,5 +105,8 @@ export function decodeCommand(version: number, payload: unknown): LogCommand {
       throw new CorruptLogError(`Invalid ${name} in ${type}`);
     }
   }
-  return command as unknown as LogCommand;
+  const decoded = command as unknown as LogCommand;
+  return version === 1 && decoded.type === 'placeOrder'
+    ? { ...decoded, allowSelfTrade: true }
+    : decoded;
 }

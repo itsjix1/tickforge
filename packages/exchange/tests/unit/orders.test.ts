@@ -157,26 +157,94 @@ describe('market buys', () => {
   });
 });
 
-describe('self-trades', () => {
+describe('self-trade prevention', () => {
+  const setup = () => {
+    const session = new Session();
+    const [account, other] = [session.open(1_000, 10), session.open(0, 10)];
+    session.place(other, 'limit', 'sell', 40, 2);
+    const own = session.place(account, 'limit', 'sell', 50, 4);
+    session.place(other, 'limit', 'sell', 50, 5);
+    return { session, account, own };
+  };
+
+  it.each(['limit', 'ioc', 'market'] as const)('cancels the rest of a %s buy', (type) => {
+    const { session, account, own } = setup();
+
+    const buy = session.place(account, type, 'buy', type === 'market' ? null : 60, 9);
+
+    expect(buy).toMatchObject({
+      status: 'cancelled',
+      cancelReason: 'selfTrade',
+      filledQuantity: 2,
+      fills: [{ price: 40, quantity: 2 }],
+    });
+    expect(session.balances(account)).toEqual([920, 0, 8, 4]);
+    expect(session.exchange.openOrders(account, 10).map(({ orderId }) => orderId)).toEqual([
+      own.orderId,
+    ]);
+    expect(session.exchange.findPlacement(account, buy.clientOrderId)).toEqual(buy);
+  });
+
+  it('cancels a sell that would trade with an own buy', () => {
+    const session = new Session();
+    const account = session.open(100, 10);
+    session.place(account, 'limit', 'buy', 10, 10);
+    expect(session.place(account, 'limit', 'sell', 9, 3)).toMatchObject({
+      status: 'cancelled',
+      cancelReason: 'selfTrade',
+      filledQuantity: 0,
+    });
+    expect(session.balances(account)).toEqual([0, 100, 10, 0]);
+  });
+
+  it('asks a market buy to pay only for what comes before the own order', () => {
+    const session = new Session();
+    const [account, other] = [session.open(80, 10), session.open(0, 10)];
+    session.place(other, 'limit', 'sell', 40, 2);
+    session.place(account, 'limit', 'sell', 50, 4);
+    expect(session.place(account, 'market', 'buy', null, 5)).toMatchObject({
+      status: 'cancelled',
+      filledQuantity: 2,
+    });
+  });
+
+  it('gives no reason if there was simply nothing left to trade with', () => {
+    const { session, account } = setup();
+    const placement = session.place(account, 'ioc', 'buy', 45, 9);
+    expect(placement.status).toBe('cancelled');
+    expect(placement).not.toHaveProperty('cancelReason');
+  });
+});
+
+describe('orders from before self-trades were prevented', () => {
+  const place = (
+    session: Session,
+    account: number,
+    type: 'limit' | 'ioc' | 'market',
+    price: number | null,
+  ) => {
+    const command = placeOrder(account, 'old', type, 'buy', price, 4);
+    const outcome = session.apply({ ...command, allowSelfTrade: true });
+    return outcome.type === 'orderPlaced' ? outcome.placement : null;
+  };
+
   it.each(['limit', 'ioc', 'market'] as const)('leaves totals unchanged for a %s buy', (type) => {
     const session = new Session();
     const account = session.open(1_000, 10);
     session.place(account, 'limit', 'sell', 50, 4);
 
-    const buy = session.place(account, type, 'buy', type === 'market' ? null : 60, 4);
+    const buy = place(session, account, type, type === 'market' ? null : 60);
 
     expect(buy).toMatchObject({ status: 'filled', filledQuantity: 4 });
     expect(session.balances(account)).toEqual([1_000, 0, 10, 0]);
     expect(session.exchange.openOrders(account, 10)).toEqual([]);
   });
 
-  it('still requires the cash up front', () => {
+  it('still require the cash up front', () => {
     const session = new Session();
     const account = session.open(199, 10);
     session.place(account, 'limit', 'sell', 50, 4);
-    expect(session.place(account, 'market', 'buy', null, 4).rejection?.code).toBe(
-      'INSUFFICIENT_CASH',
-    );
+    expect(place(session, account, 'market', null)?.rejection?.code).toBe('INSUFFICIENT_CASH');
   });
 });
 
@@ -207,7 +275,7 @@ describe('cancel', () => {
     const cancelled = session.place(account, 'limit', 'buy', 1, 5);
     session.apply(cancelOrder(account, cancelled.orderId));
     const filled = session.place(account, 'limit', 'buy', 2, 5);
-    session.place(account, 'limit', 'sell', 2, 5);
+    session.place(session.open(0, 5), 'limit', 'sell', 2, 5);
 
     for (const { orderId } of [cancelled, filled]) {
       expect(rejectionCode(session.apply(cancelOrder(account, orderId)))).toBe('ORDER_NOT_OPEN');

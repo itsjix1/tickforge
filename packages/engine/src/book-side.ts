@@ -1,6 +1,12 @@
 import { createLevel, type PriceLevel, type RestingOrder } from './price-level.ts';
 import { PriceTree } from './price-tree.ts';
-import type { DepthLevel, LevelSnapshot, OrderSnapshot, Side } from './types.ts';
+import type {
+  DepthLevel,
+  LevelSnapshot,
+  OrderSnapshot,
+  RestingOrderView,
+  Side,
+} from './types.ts';
 
 /** One side of the book: a price tree plus a direct reference to its best level. */
 export class BookSide {
@@ -68,6 +74,15 @@ export class BookSide {
   *levels(): Generator<DepthLevel, void> {
     for (const { price, quantity, orderCount } of this.#bestFirst()) {
       yield { price, quantity, orderCount };
+    }
+  }
+
+  /** Orders in the sequence in which they would trade. The same rule applies. */
+  *orders(): Generator<RestingOrderView, void> {
+    for (const level of this.#bestFirst()) {
+      for (let order = level.head; order !== null; order = order.next) {
+        yield { orderId: order.id, price: level.price, remaining: order.remaining };
+      }
     }
   }
 
