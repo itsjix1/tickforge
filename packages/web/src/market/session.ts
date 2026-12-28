@@ -7,6 +7,7 @@ import {
   type AccountProfile,
   type Book,
   type CandleInterval,
+  type ChannelName,
   type OpenOrder,
   type StreamStatus,
   type Trade,
@@ -18,6 +19,13 @@ import { OrderDesk } from './order-desk.ts';
 const KEPT_TRADES = 60;
 const KEPT_FILLS = 100;
 const PROFILE_RETRY_MS = 3_000;
+
+const ACCOUNT_CHANNELS: readonly ChannelName[] = [
+  { channel: 'account' },
+  { channel: 'candles', interval: '1m' },
+  { channel: 'candles', interval: '5m' },
+  { channel: 'candles', interval: '15m' },
+];
 
 export interface OwnOrders {
   /** Newest first. */
@@ -32,7 +40,10 @@ export interface SessionEvents {
   readonly onMakerFills: (fills: readonly AccountFill[]) => void;
 }
 
-/** Live data and commands of one account. `null` means not received yet. */
+/**
+ * Live data and commands of one account. `null` means not received yet. Without a
+ * token there is only public data.
+ */
 export class MarketSession {
   readonly http: HttpClient;
   readonly desk: OrderDesk;
@@ -49,29 +60,28 @@ export class MarketSession {
   readonly candles: Readonly<Record<CandleInterval, CandleHistory>>;
   readonly #stream: StreamClient;
   readonly #events: SessionEvents;
+  readonly #hasAccount: boolean;
   #profileTimer: ReturnType<typeof setTimeout> | undefined;
   #isLoadingProfile = false;
   #isOpen = false;
 
-  constructor(baseUrl: string, token: string, events: SessionEvents) {
+  constructor(baseUrl: string, token: string | null, events: SessionEvents) {
     this.#events = events;
-    this.http = new HttpClient({ baseUrl, token });
+    this.#hasAccount = token !== null;
+    this.http = new HttpClient({ baseUrl, ...(token !== null && { token }) });
     this.desk = new OrderDesk(this.http, events.onUnauthorized);
     const history = (interval: CandleInterval) =>
       new CandleHistory((before, limit) => this.http.candles(interval, { before, limit }));
     this.candles = { '1m': history('1m'), '5m': history('5m'), '15m': history('15m') };
     this.#stream = new StreamClient({
       baseUrl,
-      token,
+      ...(token !== null && { token }),
       viewer: false,
       maxBackoffMs: 5_000,
       channels: [
         { channel: 'book' },
         { channel: 'trades' },
-        { channel: 'account' },
-        { channel: 'candles', interval: '1m' },
-        { channel: 'candles', interval: '5m' },
-        { channel: 'candles', interval: '15m' },
+        ...(token === null ? [] : ACCOUNT_CHANNELS),
       ],
       handlers: {
         onStatus: (status) => {
@@ -120,8 +130,10 @@ export class MarketSession {
     this.#stream.start();
     document.addEventListener('visibilitychange', this.#watchVisibility);
     window.addEventListener('online', this.retryNow);
-    void this.#loadProfile();
-    this.desk.resume();
+    if (this.#hasAccount) {
+      void this.#loadProfile();
+      this.desk.resume();
+    }
   }
 
   close(): void {

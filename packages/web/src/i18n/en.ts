@@ -26,6 +26,7 @@ export const en = {
     ],
     start: 'Start with a demo account',
     starting: 'Opening your account',
+    preview: 'The market right now',
     disclaimer:
       'Fake money only. Prices are simulated and unrelated to any real market. This is not financial advice.',
     failed: 'We could not open an account. Check your connection and try again.',
@@ -56,6 +57,15 @@ export const en = {
     spread: 'Spread',
     none: 'None',
     waiting: 'Waiting for the first trade',
+  },
+
+  /** Short names for the tabs on narrow screens. */
+  panels: {
+    label: 'Trading panels',
+    order: 'Order',
+    book: 'Book',
+    trades: 'Trades',
+    orders: 'Activity',
   },
 
   chart: {

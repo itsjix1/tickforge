@@ -1,8 +1,45 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ApiError, HttpClient } from '@tickforge/client';
 import { LogoIcon } from '../components/icons.tsx';
+import { BestPrices, LastPrice } from '../components/market-header.tsx';
+import { OrderBookCard } from '../components/order-book.tsx';
 import { LanguageButton } from '../components/shell.tsx';
 import { useText } from '../i18n/language.tsx';
+import { useSlice } from '../lib/slice.ts';
+import { SessionContext } from '../market/context.ts';
+import { MarketSession } from '../market/session.ts';
+
+const ignore = () => undefined;
+
+/** The real market, so that a visitor sees what it is about. Hidden if it is empty. */
+function Preview() {
+  const text = useText().welcome;
+  const [session] = useState(
+    () =>
+      new MarketSession(location.origin, null, { onUnauthorized: ignore, onMakerFills: ignore }),
+  );
+  const book = useSlice(session.book);
+  const price = useSlice(session.lastPrice);
+  useEffect(() => {
+    session.open();
+    return () => {
+      session.close();
+    };
+  }, [session]);
+  if (price === null || book === null || book.bids.length + book.asks.length === 0) {
+    return null;
+  }
+  return (
+    <SessionContext value={session}>
+      <aside className="preview" aria-label={text.preview}>
+        <p className="muted">{text.preview}</p>
+        <LastPrice />
+        <BestPrices />
+        <OrderBookCard rows={5} />
+      </aside>
+    </SessionContext>
+  );
+}
 
 export function WelcomeScreen({
   isExpired,
@@ -38,33 +75,36 @@ export function WelcomeScreen({
         <LanguageButton />
       </header>
       <main id="content" className="welcome-main">
-        <p className="badge">{practiceLong}</p>
-        <h1>{text.heading}</h1>
-        <p className="lead">{text.intro}</p>
-        <ul>
-          {text.points.map((point) => (
-            <li key={point}>{point}</li>
-          ))}
-        </ul>
-        {isExpired && error === null && (
-          <p className="banner" role="status">
-            {text.expired}
-          </p>
-        )}
-        {error !== null && (
-          <p className="banner banner-error" role="alert">
-            {error}
-          </p>
-        )}
-        <button
-          type="button"
-          className="button button-accent"
-          disabled={isOpening}
-          onClick={() => void start()}
-        >
-          {isOpening ? text.starting : text.start}
-        </button>
-        <p className="note">{text.disclaimer}</p>
+        <div className="welcome-text">
+          <p className="badge">{practiceLong}</p>
+          <h1>{text.heading}</h1>
+          <p className="lead">{text.intro}</p>
+          <ul>
+            {text.points.map((point) => (
+              <li key={point}>{point}</li>
+            ))}
+          </ul>
+          {isExpired && error === null && (
+            <p className="banner" role="status">
+              {text.expired}
+            </p>
+          )}
+          {error !== null && (
+            <p className="banner banner-error" role="alert">
+              {error}
+            </p>
+          )}
+          <button
+            type="button"
+            className="button button-accent"
+            disabled={isOpening}
+            onClick={() => void start()}
+          >
+            {isOpening ? text.starting : text.start}
+          </button>
+          <p className="note">{text.disclaimer}</p>
+        </div>
+        <Preview />
       </main>
     </div>
   );

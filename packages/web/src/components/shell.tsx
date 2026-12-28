@@ -122,6 +122,7 @@ export function Shell({
           <ConnectionStatus />
           <LanguageButton />
         </header>
+        <p className="practice-line">{text.practiceLong}</p>
         <ConnectionBanner />
         <main id="content" tabIndex={-1}>
           {children}

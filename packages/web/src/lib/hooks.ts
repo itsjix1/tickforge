@@ -14,8 +14,22 @@ function mediaHook(query: string): () => boolean {
 /** True for one-column layouts, where panels are shown one at a time. */
 export const useIsCompact = mediaHook('(max-width: 719px)');
 
-/** True if the window has no room for the full order book above the trades. */
-export const useIsLow = mediaHook('(max-height: 839px)');
+function subscribeResize(listener: () => void): () => void {
+  window.addEventListener('resize', listener);
+  return () => {
+    window.removeEventListener('resize', listener);
+  };
+}
+
+/** Heights in pixels: everything around the order book, and one row of each side. */
+const AROUND_BOOK = 206;
+const ROW_PAIR = 48;
+
+/** Price levels per side that fit beside the chart. */
+export const useBookRows = () =>
+  useSyncExternalStore(subscribeResize, () =>
+    Math.min(18, Math.max(12, Math.floor((innerHeight - AROUND_BOOK) / ROW_PAIR))),
+  );
 
 export const prefersReducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 

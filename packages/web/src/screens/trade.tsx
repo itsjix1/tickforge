@@ -9,7 +9,7 @@ import { RecentTradesCard } from '../components/recent-trades.tsx';
 import { Tour, type TourStep } from '../components/tour.tsx';
 import { useText } from '../i18n/language.tsx';
 import { ticksToInput } from '../lib/format.ts';
-import { useIsCompact, useIsLow } from '../lib/hooks.ts';
+import { useIsCompact, useBookRows } from '../lib/hooks.ts';
 import type { Ticket } from '../lib/order-ticket.ts';
 import { useSession } from '../market/context.ts';
 
@@ -38,7 +38,7 @@ export function TradeScreen({
   const text = useText();
   const { lastPrice } = useSession();
   const isCompact = useIsCompact();
-  const isLow = useIsLow();
+  const bookRows = useBookRows();
   const [panel, setPanel] = useState<Panel>('order');
   const [step, setStep] = useState<TourStep>('chart');
 
@@ -78,6 +78,12 @@ export function TradeScreen({
     setStep(next);
   };
 
+  const endTour = useCallback(() => {
+    setPanel('order');
+    setStep('chart');
+    onTourEnd();
+  }, [onTourEnd]);
+
   const order = <OrderFormCard ticket={ticket} onChange={changeTicket} />;
   return (
     <div className="trade">
@@ -87,15 +93,15 @@ export function TradeScreen({
       {isCompact ? (
         <div className="trade-panels">
           <Tabs
-            label={text.nav.trade}
+            label={text.panels.label}
             prefix="trade"
             selected={panel}
             onSelect={setPanel}
             tabs={[
-              { id: 'order', label: text.order.heading },
-              { id: 'book', label: text.book.heading },
-              { id: 'trades', label: text.trades.heading },
-              { id: 'orders', label: text.orders.panel },
+              { id: 'order', label: text.panels.order },
+              { id: 'book', label: text.panels.book },
+              { id: 'trades', label: text.panels.trades },
+              { id: 'orders', label: text.panels.orders },
             ]}
           />
           <div {...tabPanelProps('trade', panel)}>
@@ -107,15 +113,15 @@ export function TradeScreen({
         </div>
       ) : (
         <>
-          <div className="market-column">
-            <OrderBookCard rows={isLow ? 8 : 10} onPick={pickPrice} />
+          <OrderBookCard rows={bookRows} onPick={pickPrice} />
+          <div className="trade-side">
+            {order}
             <RecentTradesCard />
           </div>
-          {order}
           <ActivityCard notify={notify} />
         </>
       )}
-      {showsTour && <Tour step={step} onStep={changeStep} onEnd={onTourEnd} />}
+      {showsTour && <Tour step={step} onStep={changeStep} onEnd={endTour} />}
     </div>
   );
 }

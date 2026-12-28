@@ -83,10 +83,9 @@ function BalanceCard({
       {children}
       <div className="balance-bar" aria-hidden="true">
         <span className="balance-available" style={{ flexGrow: total === 0n ? 0 : 100 - share }} />
-        <span
-          className="hatched"
-          style={{ flexGrow: share, minWidth: balance.reserved > 0 ? 6 : 0 }}
-        />
+        {balance.reserved > 0 && (
+          <span className="hatched" style={{ flexGrow: share, minWidth: 6 }} />
+        )}
       </div>
       <dl className="balance-legend">
         <div>

@@ -30,11 +30,13 @@ const BookRow = memo(function BookRow({
   total,
   share,
   isTabStop,
+  isFixed,
 }: Row & {
   readonly id: string;
   readonly side: Side;
   readonly share: number;
   readonly isTabStop: boolean;
+  readonly isFixed: boolean;
 }) {
   const text = useText().book;
   const ref = useRef<HTMLDivElement>(null);
@@ -43,15 +45,21 @@ const BookRow = memo(function BookRow({
     <div className={`row book-row book-${side}`} role="row" ref={ref} data-price={price}>
       <span className="depth" style={{ transform: `scaleX(${share.toFixed(3)})` }} />
       <span role="cell">
-        <button
-          type="button"
-          className="book-price"
-          data-row={id}
-          tabIndex={isTabStop ? 0 : -1}
-          aria-label={text.usePrice(formatTicks(price))}
-        >
-          <Num>{formatTicks(price)}</Num>
-        </button>
+        {isFixed ? (
+          <span className="book-price">
+            <Num>{formatTicks(price)}</Num>
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="book-price"
+            data-row={id}
+            tabIndex={isTabStop ? 0 : -1}
+            aria-label={text.usePrice(formatTicks(price))}
+          >
+            <Num>{formatTicks(price)}</Num>
+          </button>
+        )}
       </span>
       <span role="cell">
         <Num>{formatQuantity(quantity)}</Num>
@@ -69,7 +77,8 @@ export function OrderBookCard({
   onPick,
 }: {
   readonly rows: number;
-  readonly onPick: (price: number) => void;
+  /** Without it the prices are only shown and cannot be chosen. */
+  readonly onPick?: (price: number) => void;
 }) {
   const all = useText();
   const text = all.book;
@@ -105,6 +114,7 @@ export function OrderBookCard({
           {...level}
           share={level.total / deepest}
           isTabStop={id === activeStop}
+          isFixed={onPick === undefined}
         />
       );
     });
@@ -122,12 +132,12 @@ export function OrderBookCard({
         <div
           role="table"
           aria-labelledby="book-heading"
-          className="book"
+          className={onPick === undefined ? 'book book-fixed' : 'book'}
           onKeyDown={move}
           onClick={(event) => {
             const row = (event.target as Element).closest<HTMLElement>('[data-price]');
             if (row?.dataset.price !== undefined) {
-              onPick(Number(row.dataset.price));
+              onPick?.(Number(row.dataset.price));
             }
           }}
         >

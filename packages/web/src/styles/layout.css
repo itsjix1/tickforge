@@ -125,17 +125,16 @@
 /* Trading screen */
 
 .trade {
-  flex: 1;
   display: grid;
   gap: var(--gap);
   grid-template-columns: minmax(0, 1fr) 256px 300px;
   grid-template-rows: auto minmax(320px, 1fr) 220px;
   grid-template-areas:
-    'header column form'
-    'chart column form'
-    'activity column form';
+    'header book side'
+    'chart book side'
+    'activity book side';
   height: calc(100dvh - 56px - var(--gap));
-  min-height: 640px;
+  min-height: 736px;
 }
 
 .market-header {
@@ -146,8 +145,12 @@
   grid-area: chart;
 }
 
-.market-column {
-  grid-area: column;
+.book-card {
+  grid-area: book;
+}
+
+.trade-side {
+  grid-area: side;
   display: flex;
   flex-direction: column;
   gap: var(--gap);
@@ -155,13 +158,8 @@
 }
 
 .trades-card {
-  flex: 1;
-  min-height: 0;
-}
-
-.order-card {
-  grid-area: form;
-  overflow-y: auto;
+  flex: 1 1 0;
+  min-height: 120px;
 }
 
 .activity-card {
@@ -170,30 +168,21 @@
 
 @media (min-width: 720px) and (max-width: 1099px) {
   .trade {
-    grid-template-columns: minmax(0, 1fr) 280px;
-    grid-template-rows: auto 440px auto;
+    grid-template-columns: minmax(0, 1fr) 290px;
+    grid-template-rows: auto minmax(480px, auto) auto;
     grid-template-areas:
       'header header'
-      'chart form'
-      'activity column';
+      'chart side'
+      'activity book';
     height: auto;
   }
 
-  .order-card {
-    overflow: visible;
-  }
-
-  .chart-card {
-    min-height: 440px;
-  }
-
-  .trade {
-    grid-template-rows: auto minmax(440px, auto) auto;
-  }
-
   .trades-card {
-    flex: none;
-    height: 240px;
+    flex-basis: 220px;
+  }
+
+  .activity-card {
+    max-height: 640px;
   }
 }
 
@@ -201,6 +190,12 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+}
+
+/* The fake money must be obvious on every screen, also where the bar is full. */
+.practice-line {
+  display: none;
 }
 
 /* Other pages */
@@ -251,6 +246,14 @@
     display: inline;
   }
 
+  .practice-line {
+    display: block;
+    margin-block-end: 6px;
+    color: var(--muted);
+    font-size: 13px;
+    text-align: center;
+  }
+
   .nav {
     position: fixed;
     inset: auto 0 0;
@@ -298,10 +301,6 @@
   .trade > .chart-card {
     flex: none;
     height: 340px;
-  }
-
-  .order-card {
-    overflow: visible;
   }
 
   .trades-card,

@@ -180,7 +180,12 @@ export function Tabs<Id extends string>({
           }}
         >
           {name}
-          {count !== undefined && count > 0 && <Num className="tab-count">{count}</Num>}
+          {count !== undefined && count > 0 && (
+            <>
+              {' '}
+              <Num className="tab-count">{count}</Num>
+            </>
+          )}
         </button>
       ))}
     </div>

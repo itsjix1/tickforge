@@ -193,7 +193,7 @@
 }
 
 .tab-count {
-  margin-inline-start: 6px;
+  margin-inline-start: 2px;
   font-weight: 650;
 }
 
@@ -330,6 +330,7 @@
 }
 
 .chart-top .segmented {
+  flex: none;
   margin-inline-start: auto;
 }
 
@@ -417,6 +418,10 @@
 .book-row {
   overflow: hidden;
   cursor: pointer;
+}
+
+.book-fixed .book-row {
+  cursor: default;
 }
 
 .book-row:hover {
@@ -971,7 +976,7 @@
   display: flex;
   flex-direction: column;
   min-height: 100dvh;
-  max-width: 1040px;
+  max-width: 1160px;
   margin-inline: auto;
   padding: 16px 24px 32px;
 }
@@ -984,12 +989,37 @@
 
 .welcome-main {
   display: flex;
+  align-items: center;
+  gap: 32px 72px;
+  margin-block: auto;
+  padding-block: 32px;
+}
+
+.welcome-text {
+  flex: 1 1 0;
+  display: flex;
   flex-direction: column;
   align-items: start;
   gap: 18px;
-  max-width: 640px;
-  margin-block: auto;
-  padding-block: 32px;
+}
+
+.preview {
+  flex: 0 0 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+@media (max-width: 899px) {
+  .welcome-main {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .preview {
+    flex-basis: auto;
+  }
 }
 
 .welcome h1 {
@@ -1039,8 +1069,16 @@
   }
 
   .chart-legend {
-    gap: 0 10px;
+    gap: 0 8px;
     font-size: 12px;
+  }
+
+  .chart-legend div {
+    gap: 4px;
+  }
+
+  .chart-top .segment span {
+    padding-inline: 9px;
   }
 
   .chart-notes span {
@@ -1055,8 +1093,9 @@
 
   .trade-panels > .tabs button {
     flex: 1 0 auto;
-    min-height: 38px;
-    padding-inline: 12px;
+    min-height: 40px;
+    padding-inline: 10px;
+    font-size: 14px;
   }
 
   .row {

@@ -1,28 +1,24 @@
-import { useRef } from 'react';
 import { useText } from '../i18n/language.tsx';
 import { formatTicks } from '../lib/format.ts';
-import { useFlash } from '../lib/hooks.ts';
 import { useSlice } from '../lib/slice.ts';
 import { useSession } from '../market/context.ts';
-import { MovingNumber, Num } from './basics.tsx';
+import { Num } from './basics.tsx';
 import { DirectionIcon } from './icons.tsx';
 
 /** The last price, with its direction compared to the last different price. */
-function LastPrice() {
+export function LastPrice() {
   const text = useText().market;
   const trades = useSlice(useSession().trades);
-  const ref = useRef<HTMLParagraphElement>(null);
   const price = trades?.[0]?.price;
   const previous = trades?.find((trade) => trade.price !== price)?.price;
-  useFlash(ref, 'price', price);
   if (price === undefined) {
     return <p className="last-price-waiting">{text.waiting}</p>;
   }
   const isUp = previous === undefined ? null : price > previous;
   return (
-    <p className="last-price" ref={ref}>
+    <p className="last-price">
       <span className="visually-hidden">{text.lastPrice} </span>
-      <MovingNumber value={BigInt(price)} format={formatTicks} />
+      <Num>{formatTicks(price)}</Num>
       {isUp !== null && (
         <span className={isUp ? 'direction side-buy' : 'direction side-sell'}>
           <DirectionIcon isUp={isUp} size={16} />
