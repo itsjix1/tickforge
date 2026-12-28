@@ -17,6 +17,7 @@ import { Slice } from '../lib/slice.ts';
 import { loadSeason, saveSeason } from '../lib/storage.ts';
 import { CandleHistory } from './candle-history.ts';
 import { OrderDesk } from './order-desk.ts';
+import { Presence, type PresenceState } from './presence.ts';
 
 const KEPT_TRADES = 60;
 const KEPT_FILLS = 100;
@@ -59,6 +60,8 @@ export class MarketSession {
   readonly status = new Slice<StreamStatus>('connecting');
   /** Connected, but orders wait until the database of the market is awake. */
   readonly isWaking = new Slice(false);
+  /** Disconnected on purpose, because nobody uses this page. */
+  readonly isPaused = new Slice(false);
   readonly book = new Slice<Book | null>(null);
   /** Newest first. */
   readonly trades = new Slice<readonly Trade[] | null>(null);
@@ -73,6 +76,7 @@ export class MarketSession {
   readonly season = new Slice<SeasonClock | null>(null);
   readonly candles: Readonly<Record<CandleInterval, CandleHistory>>;
   readonly #stream: StreamClient;
+  readonly #presence: Presence;
   readonly #events: SessionEvents;
   readonly #hasAccount: boolean;
   #profileTimer: ReturnType<typeof setTimeout> | undefined;
@@ -88,6 +92,15 @@ export class MarketSession {
       events.onUnauthorized,
       () => this.season.latest?.number ?? null,
     );
+    this.#presence = new Presence({
+      onChange: (state) => {
+        this.#follow(state);
+      },
+      onKeepAwake: () => {
+        // The answer does not matter, only that the host sees a request.
+        this.http.health().catch(() => undefined);
+      },
+    });
     const history = (interval: CandleInterval) =>
       new CandleHistory((before, limit) => this.http.candles(interval, { before, limit }));
     this.candles = { '1m': history('1m'), '5m': history('5m'), '15m': history('15m') };
@@ -164,9 +177,9 @@ export class MarketSession {
   /** Can be opened again after `close`. */
   open(): void {
     this.#isOpen = true;
-    this.#watchVisibility();
+    this.isPaused.set(false);
+    this.#stream.setViewer(this.#presence.start() === 'here');
     this.#stream.start();
-    document.addEventListener('visibilitychange', this.#watchVisibility);
     window.addEventListener('online', this.retryNow);
     if (this.#hasAccount) {
       void this.#loadProfile();
@@ -178,7 +191,7 @@ export class MarketSession {
     this.#isOpen = false;
     clearTimeout(this.#profileTimer);
     this.desk.close();
-    document.removeEventListener('visibilitychange', this.#watchVisibility);
+    this.#presence.stop();
     window.removeEventListener('online', this.retryNow);
     this.#stream.close();
   }
@@ -197,13 +210,20 @@ export class MarketSession {
   }
 
   /** The bots trade only while somebody is looking at a visible tab. */
-  readonly #watchVisibility = (): void => {
-    const isVisible = document.visibilityState === 'visible';
-    this.#stream.setViewer(isVisible);
-    if (isVisible) {
+  #follow(state: PresenceState): void {
+    if (state === 'away') {
+      this.isPaused.set(true);
+      this.#stream.close();
+      return;
+    }
+    this.#stream.setViewer(state === 'here');
+    if (this.isPaused.latest) {
+      this.isPaused.set(false);
+      this.#stream.start();
+    } else if (state === 'here') {
       this.#stream.retryNow();
     }
-  };
+  }
 
   /** Trades, orders and balances arrive again by themselves. */
   #startAgain(): void {

@@ -133,6 +133,40 @@ test('counts as a viewer only while the tab is visible', async ({ page, market }
   }
 });
 
+test('pauses a page that nobody uses, and keeps the server awake for one that is read', async ({
+  page,
+  market,
+}) => {
+  await page.clock.install();
+  await joinMarket(page, market.url);
+  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+  const signals: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().endsWith('/health')) {
+      signals.push(request.url());
+    }
+  });
+  await page.clock.runFor('05:30');
+  await expect.poll(() => signals.length).toBe(1);
+  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+
+  const connections: string[] = [];
+  page.on('websocket', (socket) => connections.push(socket.url()));
+  await page.clock.runFor('05:00');
+  await expect(page.getByText('Paused, because this page was not used')).toBeVisible();
+  await expect(page.getByText('Paused', { exact: true })).toBeVisible();
+  // It must not even try to connect, because that would wake a sleeping server up.
+  connections.length = 0;
+  signals.length = 0;
+  await page.clock.runFor('30:00');
+  expect([...connections, ...signals]).toEqual([]);
+
+  await page.mouse.move(200, 200);
+  await expect(page.getByText('Live', { exact: true })).toBeVisible();
+  await expect(page.getByText('Paused, because this page was not used')).toBeHidden();
+  expect(connections).toHaveLength(1);
+});
+
 test('updates only what changed, at most once per frame', async ({ page, market }) => {
   const seller = await market.openTrader();
   const buyer = await market.openTrader();

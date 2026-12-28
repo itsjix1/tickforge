@@ -68,6 +68,11 @@ export class HttpClient {
     return this.#request('POST', '/v1/accounts');
   }
 
+  /** Resolves if the server is ready, or can be soon. */
+  async health(): Promise<void> {
+    await this.#request('GET', '/health');
+  }
+
   account(): Promise<Account> {
     return this.#request('GET', '/v1/account');
   }

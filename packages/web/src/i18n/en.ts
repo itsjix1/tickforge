@@ -2,7 +2,7 @@ import type { TimeLeft } from '../lib/time-left.ts';
 
 /** Every text of the interface. `ar.ts` must have the same shape. */
 export const en = {
-  title: 'Tickforge practice market',
+  title: 'Tickforge: a practice market with fake money',
   practice: 'Practice market',
   practiceLong: 'Fake money, simulated prices',
   otherLanguage: 'العربية',
@@ -49,6 +49,9 @@ export const en = {
     wakingLong: 'The market is waking up. This takes a moment, and orders wait until it is ready.',
     limitedLong:
       'There are too many connections from your network. We will try again in a moment.',
+    paused: 'Paused',
+    pausedLong:
+      'Paused, because this page was not used for a while. Move the pointer, tap or press a key to go on.',
     unauthorized: 'Signed out',
     unsupported: 'Update needed',
     closed: 'Offline',
