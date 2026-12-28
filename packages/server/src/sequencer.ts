@@ -1,14 +1,13 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   InvariantError,
-  type Outcome,
   type Placement,
   type PlaceOrderCommand,
 } from '@tickforge/exchange';
 import { CommandLog, type CommandLogOptions } from './database/command-log.ts';
 import { clientOrderIdConflict, outcomeUnknown, queueFull, unavailable } from './errors.ts';
 import { CorruptLogError, type LogCommand, type LogEntry } from './log-format.ts';
-import { ServerState } from './state.ts';
+import { ServerState, type ServerOutcome } from './state.ts';
 
 const MAX_BATCH_SIZE = 1_000;
 const MIN_BACKOFF_MS = 50;
@@ -18,7 +17,7 @@ export type SequencerStatus = 'running' | 'recovering' | 'stopping' | 'stopped' 
 
 export interface AppliedCommand {
   readonly entry: LogEntry;
-  readonly outcome: Outcome;
+  readonly outcome: ServerOutcome;
 }
 
 /** Follows the state. Every method is called synchronously and in order. */
@@ -39,7 +38,7 @@ export interface SequencerOptions extends CommandLogOptions {
 }
 
 export interface SubmitResult {
-  readonly outcome: Outcome;
+  readonly outcome: ServerOutcome;
   /** True if this is the original result of an earlier, identical order. */
   readonly replayed: boolean;
 }

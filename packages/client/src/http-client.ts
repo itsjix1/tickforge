@@ -1,10 +1,12 @@
 import type {
   Account,
+  AccountProfile,
   Book,
   CancelResult,
   Candle,
   CandleInterval,
   ErrorBody,
+  Leaderboard,
   NewAccount,
   OpenOrder,
   OrderRequest,
@@ -59,6 +61,21 @@ export class HttpClient {
 
   account(): Promise<Account> {
     return this.#request('GET', '/v1/account');
+  }
+
+  /** Name, kind and opening balance of the own account. */
+  profile(): Promise<AccountProfile> {
+    return this.#request('GET', '/v1/account/profile');
+  }
+
+  /** Labels the own account as a bot, for good. Repeating it is harmless. */
+  declareBot(): Promise<AccountProfile> {
+    return this.#request('POST', '/v1/account/bot');
+  }
+
+  /** With a token, the answer includes the own rank. */
+  leaderboard(): Promise<Leaderboard> {
+    return this.#request('GET', '/v1/leaderboard');
   }
 
   /**

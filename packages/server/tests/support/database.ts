@@ -1,9 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import type { Outcome } from '@tickforge/exchange';
 import { Client } from 'pg';
 import { inject } from 'vitest';
 import { decodeCommand, type LogEntry } from '../../src/log-format.ts';
-import { ServerState } from '../../src/state.ts';
+import { ServerState, type ServerOutcome } from '../../src/state.ts';
 
 /** Runs a query on its own connection, independent of any server under test. */
 export async function query<Row extends object>(
@@ -46,7 +45,7 @@ export async function readLog(url: string): Promise<LogEntry[]> {
 
 export interface CleanReplay {
   readonly state: ServerState;
-  readonly results: readonly { readonly entry: LogEntry; readonly outcome: Outcome }[];
+  readonly results: readonly { readonly entry: LogEntry; readonly outcome: ServerOutcome }[];
 }
 
 /** Rebuilds the state from the stored log without using the server. */

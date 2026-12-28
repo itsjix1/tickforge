@@ -21,6 +21,7 @@ const commands: LogCommand[] = [
   order,
   { ...order, orderType: 'market', price: null },
   { type: 'cancelOrder', accountId: 1, orderId: 2 },
+  { type: 'declareBot', accountId: 1 },
 ];
 
 describe('log format', () => {
@@ -41,6 +42,7 @@ describe('log format', () => {
     [LOG_VERSION, { ...order, quantity: '6' }],
     [LOG_VERSION, { ...order, price: undefined }],
     [LOG_VERSION, { type: 'createAccount', cash: 1, asset: 1 }],
+    [LOG_VERSION, { type: 'declareBot' }],
   ])('refuses version %i with payload %j', (version, payload) => {
     expect(() => decodeCommand(version, payload)).toThrow(CorruptLogError);
   });

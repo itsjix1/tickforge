@@ -84,10 +84,7 @@ export class Exchange {
    * inconsistent. The instance must then be discarded.
    */
   apply({ sequence, timestamp, command }: SequencedCommand): Outcome {
-    if (sequence !== this.#lastSequence + 1) {
-      throw new InvariantError(`Expected sequence ${this.#lastSequence + 1}, got ${sequence}`);
-    }
-    this.#lastSequence = sequence;
+    this.skip(sequence);
 
     switch (command.type) {
       case 'createAccount':
@@ -99,6 +96,19 @@ export class Exchange {
       default:
         return reject('INVALID_COMMAND', 'Unknown command type');
     }
+  }
+
+  /**
+   * Uses up the next sequence number without a command, for entries of the log
+   * that concern only the program around the exchange.
+   *
+   * @throws {InvariantError} if the sequence has a gap.
+   */
+  skip(sequence: number): void {
+    if (sequence !== this.#lastSequence + 1) {
+      throw new InvariantError(`Expected sequence ${this.#lastSequence + 1}, got ${sequence}`);
+    }
+    this.#lastSequence = sequence;
   }
 
   account(accountId: number): AccountView | null {

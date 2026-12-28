@@ -1,13 +1,15 @@
 import type { Socket } from 'node:net';
-import type { Outcome, Rejection, RejectionCode } from '@tickforge/exchange';
+import type { Rejection, RejectionCode } from '@tickforge/exchange';
 import {
   MAX_BOOK_LEVELS,
   type Account,
+  type AccountProfile,
   type Book,
   type CancelResult,
   type Candle,
   type CandleInterval,
   type ErrorBody,
+  type Leaderboard,
   type NewAccount,
   type OpenOrder,
   type OrderRequest,
@@ -23,7 +25,9 @@ import Fastify, {
 } from 'fastify';
 import type { Config } from '../config.ts';
 import { ApiError, unavailable } from '../errors.ts';
+import { Leaderboards } from '../leaderboard.ts';
 import type { Sequencer } from '../sequencer.ts';
+import type { ServerOutcome } from '../state.ts';
 import { isStreamRequest } from '../stream/stream-server.ts';
 import { createToken, hashToken } from '../tokens.ts';
 import {
@@ -41,6 +45,7 @@ import {
 
 const BODY_LIMIT_BYTES = 4_096;
 const REQUEST_TIMEOUT_MS = 30_000;
+const LEADERBOARD_MAX_AGE_MS = 1_000;
 
 export interface LogStream {
   write(line: string): void;
@@ -192,6 +197,40 @@ export function registerRoutes(
     },
   );
 
+  const profileOf = (accountId: number): AccountProfile => {
+    const profile = sequencer.state.profile(accountId);
+    if (profile === null) {
+      throw unavailable();
+    }
+    return profile;
+  };
+
+  app.get(
+    '/v1/account/profile',
+    { schema: noQuerySchema, onRequest: authenticate },
+    (request): AccountProfile => profileOf(accountIdOf(request)),
+  );
+
+  app.post(
+    '/v1/account/bot',
+    { schema: noQuerySchema, onRequest: authenticate },
+    async (request): Promise<AccountProfile> => {
+      const accountId = accountIdOf(request);
+      if (profileOf(accountId).kind !== 'bot') {
+        await sequencer.submit({ type: 'declareBot', accountId });
+      }
+      return profileOf(accountId);
+    },
+  );
+
+  const leaderboards = new Leaderboards(LEADERBOARD_MAX_AGE_MS);
+  app.get('/v1/leaderboard', { schema: noQuerySchema }, (request, reply): Leaderboard => {
+    if (request.headers.authorization !== undefined) {
+      authenticate(request, reply, () => undefined);
+    }
+    return leaderboards.view(sequencer.state, accountIds.get(request) ?? null);
+  });
+
   app.get<{ Querystring: { limit?: string; after?: string } }>(
     '/v1/orders',
     { schema: openOrdersSchema, onRequest: authenticate },
@@ -275,7 +314,7 @@ function toApiError({ code, message }: Rejection): ApiError {
   return new ApiError(REJECTION_STATUS[code] ?? 422, code, message);
 }
 
-function refusal(outcome: Outcome): Error {
+function refusal(outcome: ServerOutcome): Error {
   return outcome.type === 'rejected'
     ? toApiError(outcome.rejection)
     : new Error(`Unexpected outcome ${outcome.type}`);

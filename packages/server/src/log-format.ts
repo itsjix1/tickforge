@@ -12,7 +12,20 @@ export interface CreateAccountLogCommand extends CreateAccountCommand {
   readonly tokenHash: string;
 }
 
-export type LogCommand = CreateAccountLogCommand | PlaceOrderCommand | CancelOrderCommand;
+/**
+ * Labels an account as a bot. It does not concern the exchange. Accounts without
+ * this entry, such as all those in older logs, count as people.
+ */
+export interface DeclareBotLogCommand {
+  readonly type: 'declareBot';
+  readonly accountId: number;
+}
+
+export type LogCommand =
+  | CreateAccountLogCommand
+  | PlaceOrderCommand
+  | CancelOrderCommand
+  | DeclareBotLogCommand;
 
 export interface LogEntry {
   readonly sequence: number;
@@ -40,6 +53,10 @@ export function encodeCommand(command: LogCommand): string {
       const { type, accountId, orderId } = command;
       return JSON.stringify({ type, accountId, orderId });
     }
+    case 'declareBot': {
+      const { type, accountId } = command;
+      return JSON.stringify({ type, accountId });
+    }
   }
 }
 
@@ -57,6 +74,7 @@ const FIELDS: Record<LogCommand['type'], Record<string, (value: unknown) => bool
     quantity: isInteger,
   },
   cancelOrder: { accountId: isInteger, orderId: isInteger },
+  declareBot: { accountId: isInteger },
 };
 
 export function decodeCommand(version: number, payload: unknown): LogCommand {
@@ -68,7 +86,12 @@ export function decodeCommand(version: number, payload: unknown): LogCommand {
   }
   const command = payload as Readonly<Record<string, unknown>>;
   const { type } = command;
-  if (type !== 'createAccount' && type !== 'placeOrder' && type !== 'cancelOrder') {
+  if (
+    type !== 'createAccount' &&
+    type !== 'placeOrder' &&
+    type !== 'cancelOrder' &&
+    type !== 'declareBot'
+  ) {
     throw new CorruptLogError('Unknown command type');
   }
   for (const [name, isValid] of Object.entries(FIELDS[type])) {

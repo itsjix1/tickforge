@@ -73,7 +73,7 @@ pooler in transaction mode does not support the session lock described below.
 | `STREAM_MAX_CONNECTIONS` |   `1000` | WebSocket connections at the same time                   |
 | `STREAM_MAX_SUBSCRIPTIONS` |    `7` | Subscriptions per connection                             |
 | `STREAM_MAX_BUFFER_BYTES` | `1048576` | Unsent data after which a slow client is disconnected  |
-| `STREAM_ALLOWED_ORIGINS` |     empty | Origins of web pages that may connect, separated by commas |
+| `STREAM_ALLOWED_ORIGINS` |     empty | Other origins whose web pages may connect, separated by commas |
 
 `npm run demo` gives new accounts 100,000,000 in cash, so that both sides of the
 market are worth about the same, and logs only warnings.
@@ -87,12 +87,15 @@ Bodies and responses are JSON. Endpoints marked with a key need the header
 | --------------------------- | --- | ------------------------------------------------------------- |
 | `POST /v1/accounts`         |     | Open a demo account. The token is returned only here.         |
 | `GET /v1/account`           | 🔑  | Own balances, split into available and reserved               |
+| `GET /v1/account/profile`   | 🔑  | Own name, kind (`person` or `bot`) and opening balance        |
+| `POST /v1/account/bot`      | 🔑  | Label the own account as a bot, for good                      |
 | `POST /v1/orders`           | 🔑  | Place a `limit`, `ioc` or `market` order                      |
 | `DELETE /v1/orders/:id`     | 🔑  | Cancel an own open order                                      |
 | `GET /v1/orders`            | 🔑  | Own open orders, oldest first (`limit` to 1000, `after` an ID) |
 | `GET /v1/book`              |     | Aggregated depth (`levels` to 100)                            |
 | `GET /v1/trades`            |     | Recent trades, newest first (`limit` to 1000)                 |
 | `GET /v1/candles`           |     | OHLCV candles, oldest first (`interval` of `1m`, `5m` or `15m`, `limit` to 1000, `before` a time) |
+| `GET /v1/leaderboard`       |     | People and bots by return, the best 50 of each. With a key also the own rank. |
 | `GET /v1/stream`            |     | WebSocket stream, see below                                   |
 | `GET /health`               |     | 200 when commands are accepted, otherwise 503                 |
 
@@ -116,6 +119,18 @@ for a different order is a conflict.
 
 Cancelling twice is harmless: the second attempt reports `ORDER_NOT_OPEN`.
 Opening an account is not idempotent. If that response is lost, open another one.
+
+### Profiles and leaderboard
+
+The server gives every account a friendly name, such as `Autumn Rabbit 276`. It is
+derived from the order in which accounts were opened, so it needs no storage and
+cannot contain text from users.
+
+The return compares the total value of an account with its value when it was opened.
+Assets count at the price of the last trade, then and now. An account opened before
+the first trade starts at the price of that trade. The leaderboard contains only
+accounts that have traded, and publishes names, ranks and returns but no IDs or
+balances. Amounts are computed exactly with `bigint`.
 
 ### Errors
 
@@ -149,8 +164,8 @@ describes every message.
   code 4002. Neither the sequencer nor other clients wait for them.
 - **Private data** needs the API token in the first message. Tokens in the URL are
   refused, because URLs end up in logs.
-- **Web pages** can connect only from allowed origins. Other programs send no
-  origin and are accepted.
+- **Web pages** can connect if this server delivered them, or from allowed origins.
+  Other programs send no origin and are accepted.
 
 Candles are part of the state that is rebuilt from the command log. They use the
 time recorded with each command, so a restart gives identical candles. A trade
@@ -196,7 +211,8 @@ Each bot sends one command at a time and tracks what it can pay for. One rate ca
 covers all commands of all bots, including cancels. When nobody has watched the
 market for a while, the bots cancel their orders and send nothing, so the log does
 not grow. The server's `viewers` channel provides the count; the bots mark their
-own connection as not viewing. Tokens are kept in a gitignored file, so the bots
+own connection as not viewing. They label their accounts as bots, so that the
+leaderboard ranks them separately. Tokens are kept in a gitignored file, so the bots
 keep their accounts. After a crash they cancel leftover orders at the next start.
 
 | Variable                      |                 Default | Meaning                                |

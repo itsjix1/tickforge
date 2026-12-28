@@ -1,7 +1,16 @@
 import { Exchange, type Outcome } from '@tickforge/exchange';
-import { SNAPSHOT_FILLS, type AccountFill, type CandleInterval } from '@tickforge/protocol';
+import {
+  SNAPSHOT_FILLS,
+  type AccountFill,
+  type AccountProfile,
+  type CandleInterval,
+} from '@tickforge/protocol';
 import { CandleSeries } from './candles.ts';
 import type { LogEntry } from './log-format.ts';
+import { accountName } from './names.ts';
+
+/** Outcomes of the exchange, and of commands that do not concern it. */
+export type ServerOutcome = Outcome | { readonly type: 'botDeclared' };
 
 /** Everything the server derives from the log. Replaying it gives equal state. */
 export class ServerState {
@@ -13,16 +22,38 @@ export class ServerState {
   };
   readonly #accountsByTokenHash = new Map<string, number>();
   readonly #fillsByAccount = new Map<number, AccountFill[]>();
+  readonly #profiles = new Map<number, AccountProfile>();
+  #lastPrice: number | null = null;
 
-  apply(entry: LogEntry): Outcome {
-    const outcome = this.exchange.apply(entry);
-    if (entry.command.type === 'createAccount' && outcome.type === 'accountCreated') {
-      this.#accountsByTokenHash.set(entry.command.tokenHash, outcome.account.accountId);
+  apply(entry: LogEntry): ServerOutcome {
+    const { sequence, timestamp, command } = entry;
+    if (command.type === 'declareBot') {
+      this.exchange.skip(sequence);
+      const profile = this.#profiles.get(command.accountId);
+      if (profile !== undefined) {
+        this.#profiles.set(command.accountId, { ...profile, kind: 'bot' });
+      }
+      return { type: 'botDeclared' };
+    }
+    const outcome = this.exchange.apply({ sequence, timestamp, command });
+    if (command.type === 'createAccount' && outcome.type === 'accountCreated') {
+      const { accountId } = outcome.account;
+      this.#accountsByTokenHash.set(command.tokenHash, accountId);
+      this.#profiles.set(accountId, {
+        accountId,
+        name: accountName(this.#profiles.size),
+        kind: 'person',
+        opening: { cash: command.cash, asset: command.asset, price: this.#lastPrice, timestamp },
+      });
     } else if (outcome.type === 'orderPlaced') {
       for (const { accountId, fill } of this.fillsOf(outcome)) {
         this.#remember(accountId, fill);
       }
       for (const { trade } of outcome.executions) {
+        if (this.#lastPrice === null) {
+          this.#setFirstPrice(trade.price);
+        }
+        this.#lastPrice = trade.price;
         this.candles['1m'].add(trade);
         this.candles['5m'].add(trade);
         this.candles['15m'].add(trade);
@@ -33,6 +64,25 @@ export class ServerState {
 
   findAccountId(tokenHash: string): number | null {
     return this.#accountsByTokenHash.get(tokenHash) ?? null;
+  }
+
+  /** Price of the last trade. */
+  get lastPrice(): number | null {
+    return this.#lastPrice;
+  }
+
+  profile(accountId: number): AccountProfile | null {
+    return this.#profiles.get(accountId) ?? null;
+  }
+
+  /** Profiles of all accounts that have traded at least once. */
+  *tradedProfiles(): Generator<AccountProfile> {
+    for (const accountId of this.#fillsByAccount.keys()) {
+      const profile = this.#profiles.get(accountId);
+      if (profile !== undefined) {
+        yield profile;
+      }
+    }
   }
 
   /** An account's latest fills, oldest first, up to `SNAPSHOT_FILLS`. */
@@ -60,6 +110,13 @@ export class ServerState {
           yield { accountId, fill: { tradeId, orderId, side, price, quantity, role, timestamp } };
         }
       }
+    }
+  }
+
+  /** Happens once. Accounts opened before had no price to start from. */
+  #setFirstPrice(price: number): void {
+    for (const [accountId, profile] of this.#profiles) {
+      this.#profiles.set(accountId, { ...profile, opening: { ...profile.opening, price } });
     }
   }
 

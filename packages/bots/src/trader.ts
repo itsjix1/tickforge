@@ -40,6 +40,7 @@ export class Trader {
   readonly #options: TraderOptions;
   #client: HttpClient | null = null;
   #orderCount = 0;
+  #isDeclared = false;
 
   constructor(options: TraderOptions) {
     this.#options = options;
@@ -48,6 +49,7 @@ export class Trader {
   /** Decides once and carries the plan out while `isActive` stays true. */
   async trade(market: MarketView, isActive: () => boolean): Promise<void> {
     const client = await this.#openAccount();
+    await this.#declareBot(client);
     const [account, openOrders] = await Promise.all([client.account(), client.openOrders()]);
     const { strategy, random } = this.#options;
     const plan = strategy({ ...market, account, openOrders, random });
@@ -97,6 +99,7 @@ export class Trader {
   #forgetUnknownAccount(error: unknown): boolean {
     if (error instanceof ApiError && error.status === 401) {
       this.#client = null;
+      this.#isDeclared = false;
       return true;
     }
     return false;
@@ -130,6 +133,18 @@ export class Trader {
     log(`${name} opened account ${accountId}`);
     this.#client = this.#connect(token);
     return this.#client;
+  }
+
+  /** Accounts from before this label existed are declared later. */
+  async #declareBot(client: HttpClient): Promise<void> {
+    if (!this.#isDeclared) {
+      if ((await client.profile()).kind !== 'bot') {
+        const { limiter, stopping } = this.#options;
+        await limiter.take(stopping);
+        await client.declareBot();
+      }
+      this.#isDeclared = true;
+    }
   }
 
   #connect(token?: string): HttpClient {

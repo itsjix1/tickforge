@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -197,6 +197,27 @@ it('keeps its accounts over restarts of the server and of the bots', async () =>
     const entries = await readLog(emptyDatabase);
     return entries.filter((e) => e.command.type === 'createAccount').length === BOT_COUNT;
   });
+});
+
+it('labels its accounts as bots, also those opened before the label existed', async () => {
+  const databaseUrl = await createDatabase();
+  const { url } = await startTestServer(databaseUrl, SERVER);
+  const file = tokenFile();
+  const { token } = (await call(url, 'POST', '/v1/accounts')).body as { token: string };
+  writeFileSync(file, JSON.stringify({ [url]: { 'maker-1': token } }));
+
+  const { bots } = startBots(url, file);
+  await watch(url);
+  const declared = async () =>
+    (await readLog(databaseUrl)).flatMap(({ command }) =>
+      command.type === 'declareBot' ? [command.accountId] : [],
+    );
+  await waitUntil('all bots are labelled', async () => (await declared()).length >= BOT_COUNT);
+  await bots.stop();
+  const accounts = await declared();
+  expect(accounts).toHaveLength(BOT_COUNT);
+  expect(new Set(accounts).size).toBe(BOT_COUNT);
+  expect(accounts).toContain(1);
 });
 
 it('cancels orders left by a crash and stops cleanly as a process', async () => {

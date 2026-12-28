@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { Outcome } from '@tickforge/exchange';
+import type { ServerOutcome } from '../../src/state.ts';
 import {
   call,
   cancelOrder,
@@ -48,7 +48,7 @@ function randomOrder(clientOrderId: string): OrderInput {
 }
 
 /** What the API must have answered for an outcome of the clean replay. */
-function expectReplyMatches(reply: Reply, outcome: Outcome | undefined): void {
+function expectReplyMatches(reply: Reply, outcome: ServerOutcome | undefined): void {
   if (outcome?.type !== 'orderPlaced') {
     expect.fail(`An acknowledged order is missing: ${JSON.stringify(reply.body)}`);
   }
@@ -62,8 +62,8 @@ function expectReplyMatches(reply: Reply, outcome: Outcome | undefined): void {
 
 const orderKey = (accountId: number, clientOrderId: string) => `${accountId}/${clientOrderId}`;
 
-function indexOrders({ results }: CleanReplay): Map<string, Outcome> {
-  const orders = new Map<string, Outcome>();
+function indexOrders({ results }: CleanReplay): Map<string, ServerOutcome> {
+  const orders = new Map<string, ServerOutcome>();
   for (const { entry, outcome } of results) {
     if (entry.command.type === 'placeOrder') {
       const key = orderKey(entry.command.accountId, entry.command.clientOrderId);
