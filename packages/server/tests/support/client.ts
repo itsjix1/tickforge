@@ -18,6 +18,7 @@ export interface OrderInput {
   readonly side: 'buy' | 'sell';
   readonly price?: number;
   readonly quantity: number;
+  readonly season?: number;
 }
 
 export async function call(

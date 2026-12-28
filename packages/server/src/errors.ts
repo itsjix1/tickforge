@@ -35,6 +35,9 @@ export const outcomeUnknown = () =>
       'retry an order with the same client order ID to find out',
   );
 
+export const seasonEnded = () =>
+  new ApiError(409, 'SEASON_ENDED', 'That season has ended; this request was not executed');
+
 export const clientOrderIdConflict = () =>
   new ApiError(
     409,

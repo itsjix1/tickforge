@@ -1,4 +1,4 @@
-import type { ClientMessage, ServerMessage, Trade } from '@tickforge/protocol';
+import type { ClientMessage, HelloMessage, ServerMessage, Trade } from '@tickforge/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   reconnectDelay,
@@ -45,7 +45,14 @@ class FakeSocket extends EventTarget {
   }
 }
 
-const HELLO: ServerMessage = { type: 'hello', version: 1, heartbeatMs: 1_000 };
+const hello = (season: number): HelloMessage => ({
+  type: 'hello',
+  version: 1,
+  heartbeatMs: 1_000,
+  time: 5_000,
+  season: { number: season, startedAt: 0, endsAt: 9_000, commandsLeft: null },
+});
+const HELLO = hello(1);
 const trade = (tradeId: number): Trade => ({
   tradeId,
   price: 10,
@@ -302,6 +309,90 @@ describe('connection', () => {
     vi.advanceTimersByTime(120_000);
     expect(FakeSocket.all).toHaveLength(3);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('a new season', () => {
+  const account = {
+    accountId: 1,
+    cash: { available: 1, reserved: 0 },
+    asset: { available: 1, reserved: 0 },
+  };
+  const connect = (season: number, tradeIds: readonly number[]) => {
+    FakeSocket.last.receive(
+      hello(season),
+      {
+        type: 'snapshot',
+        channel: 'trades',
+        sequence: tradeIds.at(-1) ?? 7,
+        referencePrice: null,
+        trades: tradeIds.map(trade),
+      },
+      {
+        type: 'snapshot',
+        channel: 'account',
+        sequence: 0,
+        account,
+        openOrders: [],
+        hasMoreOrders: false,
+        recentFills: tradeIds.map((tradeId) => ({
+          ...trade(tradeId),
+          orderId: 1,
+          side: 'buy',
+          role: 'maker',
+        })),
+      },
+    );
+  };
+
+  it('starts everything again, also if the numbers continue', () => {
+    const seen: unknown[] = [];
+    const client = start({
+      channels: [{ channel: 'trades' }, { channel: 'account' }],
+      handlers: {
+        onSeason: ({ season, time, isNew }) => seen.push(['season', season.number, time, isNew]),
+        onTrades: ({ trades, missed, isInitial }) =>
+          seen.push(['trades', trades.map((t) => t.tradeId), missed, isInitial]),
+        onAccount: (_state, { fills, isInitial, mayHaveMissedFills }) =>
+          seen.push(['fills', fills.map((f) => f.tradeId), mayHaveMissedFills, isInitial]),
+      },
+    });
+    const reconnect = () => {
+      seen.length = 0;
+      FakeSocket.last.drop(1012);
+      vi.advanceTimersToNextTimer();
+    };
+    expect(client.seasonNumber).toBeNull();
+    connect(1, [6, 7]);
+    expect(seen).toEqual([
+      ['season', 1, 5_000, false],
+      ['trades', [6, 7], 0, true],
+      ['fills', [6, 7], false, true],
+    ]);
+
+    reconnect();
+    connect(1, [6, 7]);
+    expect(seen).toEqual([
+      ['season', 1, 5_000, false],
+      ['fills', [], false, false],
+    ]);
+
+    reconnect();
+    connect(2, []);
+    expect(seen).toEqual([
+      ['season', 2, 5_000, true],
+      ['trades', [], 0, true],
+      ['fills', [], false, true],
+    ]);
+    expect(client.seasonNumber).toBe(2);
+
+    reconnect();
+    connect(3, [9, 10]);
+    expect(seen).toEqual([
+      ['season', 3, 5_000, true],
+      ['trades', [9, 10], 0, true],
+      ['fills', [9, 10], false, true],
+    ]);
   });
 });
 

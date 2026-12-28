@@ -85,10 +85,14 @@ pooler in transaction mode does not support the session lock described below.
 | `RATE_LIMIT_NEW_ACCOUNTS_PER_IP` | `20` | New accounts of one address per hour                |
 | `RATE_LIMIT_REQUESTS_PER_IP` | `6000` | HTTP requests of one address per minute              |
 | `RATE_LIMIT_REQUESTS_PER_ACCOUNT` | `1800` | HTTP requests with one account's token per minute |
+| `SEASON_LENGTH_MINUTES` |       `0` | Length of a season, for example `10080` for a week; `0` for no schedule |
+| `SEASON_MAX_COMMANDS` |         `0` | Commands after which a season ends; `0` for no such limit |
 | `TRUSTED_PROXIES`     |       empty | Addresses or ranges, such as `10.0.0.0/8`, whose `X-Forwarded-For` counts |
 
 `npm run demo` gives new accounts 100,000,000 in cash, so that both sides of the
-market are worth about the same, and logs only warnings.
+market are worth about the same, and logs only warnings. It passes all variables on.
+For example, `SEASON_LENGTH_MINUTES=10 npm run demo` shows several [seasons](#seasons)
+within an hour, but the first one also ends the market that was kept in `.data/demo`.
 
 ## API
 
@@ -108,6 +112,8 @@ Bodies and responses are JSON. Endpoints marked with a key need the header
 | `GET /v1/trades`            |     | Recent trades, newest first (`limit` to 1000)                 |
 | `GET /v1/candles`           |     | OHLCV candles, oldest first (`interval` of `1m`, `5m` or `15m`, `limit` to 1000, `before` a time) |
 | `GET /v1/leaderboard`       |     | People and bots by return, the best 50 of each. With a key also the own rank. |
+| `GET /v1/seasons`           |     | The current season and the 20 latest finished ones            |
+| `GET /v1/seasons/:number`   |     | Final leaderboard of one of these finished seasons            |
 | `GET /v1/stream`            |     | WebSocket stream, see below                                   |
 | `GET /health`               |     | 200 when commands are accepted, otherwise 503                 |
 
@@ -128,6 +134,11 @@ the same order again returns the original result with the header
 `Idempotent-Replay: true`, also after a restart and also if the order was
 refused. The result describes the moment of entry, not later fills. Using the ID
 for a different order is a conflict.
+
+An order can also name the `season` it is meant for. In any other season it is refused
+with `SEASON_ENDED`. Clients that repeat orders should use this. The end of a season
+releases all client order IDs, so a late repetition could otherwise trade in the new
+market. The web interface and the bots do so.
 
 Cancelling twice is harmless: the second attempt reports `ORDER_NOT_OPEN`.
 Opening an account is not idempotent. If that response is lost, open another one.
@@ -178,6 +189,30 @@ single trade after a quiet night would otherwise be alone in it. Until 5,000 uni
 were traded, the rest of the window counts as traded at the first price. The
 reference price is computed from the log alone, so a restart does not change it.
 
+### Seasons
+
+By default a market runs forever. With `SEASON_LENGTH_MINUTES`, `SEASON_MAX_COMMANDS`
+or both, it runs in seasons, and whichever limit is reached first ends one.
+
+| At the end of a season | |
+| ---------------------- | --- |
+| Kept                   | Accounts with ID, token, name and bot label; the final leaderboard with the best 50 people and bots |
+| Reset                  | Balances, to `DEMO_CASH` and `DEMO_ASSET`                       |
+| Removed                | Orders, trades, candles, client order IDs and the log           |
+
+- **By schedule,** seasons end at multiples of their length in UTC, a weekly season on
+  Monday at 00:00. They do not drift, and a server that was off at that time ends
+  the season when it starts. A season that would last less than half of its length
+  gets the next end instead.
+- **By size,** a season ends after the batch that reaches the limit, so it can exceed
+  it by up to 1,000 commands. Accounts carried over do not count.
+- **During the change** commands get a 503 with the code `UNAVAILABLE`. Streams close
+  with code 1012, and clients reconnect to the new season.
+- **Numbers continue.** Sequence numbers, order IDs and trade IDs are never used again,
+  so nothing old can be mistaken for something new.
+- **Switching seasons on** for a market that is already older than a season ends that
+  season at once.
+
 ### Errors
 
 Every error has the form `{"error":{"code":"...","message":"..."}}`.
@@ -187,7 +222,7 @@ Every error has the form `{"error":{"code":"...","message":"..."}}`.
 |    400 | `VALIDATION_ERROR`, `BAD_REQUEST`                                                     |
 |    401 | `UNAUTHORIZED`                                                                        |
 |    404 | `NOT_FOUND`, `ORDER_NOT_FOUND` (also for orders of other accounts)                    |
-|    409 | `CLIENT_ORDER_ID_CONFLICT`, `ORDER_NOT_OPEN`                                          |
+|    409 | `CLIENT_ORDER_ID_CONFLICT`, `ORDER_NOT_OPEN`, `SEASON_ENDED`                          |
 |    413 | `PAYLOAD_TOO_LARGE`                                                                   |
 |    415 | `UNSUPPORTED_MEDIA_TYPE`                                                              |
 |    422 | `INSUFFICIENT_CASH`, `INSUFFICIENT_ASSET`, `NOTIONAL_TOO_LARGE`, `SUPPLY_EXCEEDED`, `CAPACITY_REACHED` |
@@ -253,6 +288,9 @@ says so on every screen.
 - **Trading:** candlestick chart, order book with depth, recent trades, order form,
   open orders and own fills. Choosing a price in the book fills the form.
 - **Portfolio, leaderboard and help,** with a short tour for beginners.
+- **Seasons.** Every screen shows the season and the time left, by the server's clock.
+  A message explains the new balances, also to somebody who was away at the change.
+  The leaderboard screen also shows the final results of earlier seasons.
 - **Unknown outcomes.** An order without an answer is sent again with the same
   `clientOrderId` until its result is known, also after a reload of the page.
 - **Exact amounts.** Prices are ticks of 0.01, so 10,080 is shown as 100.80. Amounts
@@ -324,9 +362,9 @@ keep their accounts. After a crash they cancel leftover orders at the next start
 
 ## Durability
 
-The only stored state is `command_log`, an append-only table with one versioned
-row per command. Balances, orders, results, candles and token hashes are rebuilt
-from it.
+The state of a season is stored only in `command_log`, an append-only table with one
+versioned row per command. Balances, orders, results, candles and token hashes are
+rebuilt from it. `finished_seasons` holds the final leaderboards of earlier seasons.
 
 The version of a row also names the rules under which it was executed. In version 1
 an account could trade with itself, since version 2 it cannot. A log may contain
@@ -344,10 +382,20 @@ changing the past.
    lock. Without the lock there is no connection to write with. Once a new
    connection has the lock, the old session has ended, so an uncertain commit is
    either visible in the log or will never be.
-5. **Startup.** The server listens only after the whole log has been replayed. It
+5. **Startup.** The server listens only after the log of the season has been replayed. It
    refuses to start on a gap, an unknown version or a malformed row.
 6. **Shutdown.** On Ctrl+C or `SIGTERM` the server refuses new commands, completes
    the accepted ones, answers them and releases the lock.
+
+**A new season** begins in one transaction. It stores the final leaderboard together with
+the last sequence number of the old season, and writes one row for every account into
+the log. Rows up to that number no longer count. A crash before the commit therefore
+leaves the complete old season and a crash after it the complete new one. If the outcome
+is unknown, the server reads the database again, as after any other commit.
+
+Only then are the old rows deleted, in small steps between other commands. If that is
+interrupted, the next start continues. Triggers in the database refuse to delete a row of
+the current season, and to change any row or any final leaderboard.
 
 API tokens are 256 random bits. Only their SHA-256 hash is stored, and neither
 tokens nor headers or query strings are logged.
@@ -416,6 +464,10 @@ rest are worst case.
   traffic at exact points, for example after a commit but before its confirmation.
 - **Limits:** forged and forwarded addresses, each limit alone, the time a client is
   told to wait, and bots that trade below limits far too low for them.
+- **Seasons:** resets by size and by schedule, with old logs and over several seasons.
+  The server is killed before and after each of the five statements of a reset, and
+  eight times at random moments between many resets under load. It must always continue
+  with the complete old season or the complete new one.
 - **Crashes:** the server runs as a child process, is killed eight times at random
   moments under concurrent load and restarted. Every acknowledged result must
   match a clean replay of the log, and retrying every order must create no
@@ -430,7 +482,8 @@ rest are worst case.
 - **Web interface:** unit tests cover formatting, the order form, profit and retries.
   Playwright drives the built page in Microsoft Edge against a real server: trading
   alone and between two people, lost answers, a crash of the server, an unknown token,
-  both languages, a 360 pixel window, and automated accessibility checks.
+  a new season while the page is open, both languages, a 360 pixel window, and automated
+  accessibility checks.
 
 ## Benchmarks
 
@@ -529,6 +582,7 @@ packages/
       sequencer.ts    ordering, batching, idempotency and recovery
       limits.ts       rate limits and the address of a client
       state.ts        exchange, candles and token index, rebuilt from the log
+      seasons.ts      end of a season and beginning of the next
       reference-price.ts  median price of recent volume, for valuations
       log-format.ts   versioned encoding of commands
       database/       command log, writer lock and migrations
@@ -551,15 +605,22 @@ packages/
 
 ## Limitations
 
-- **Recovery replays the whole log.** There are no snapshots, so startup time grows
-  with the number of commands ever processed.
-- **State grows without bound.** Every order result is kept in memory, because its
-  client order ID stays reserved forever. Memory runs out long before the hard cap
-  of 16 million orders.
+- **Recovery replays the whole log of the season.** There are no snapshots, so startup
+  time grows with the number of commands.
+- **Without seasons, log and state grow without bound.** Every order result is kept in
+  memory, because its client order ID stays reserved until the season ends. Memory runs
+  out long before the hard cap of 16 million orders. A public market should therefore set
+  `SEASON_MAX_COMMANDS`, for example to 1,000,000.
+- **Accounts are never removed,** also if nobody uses them any more. Each one costs a row
+  in every new season.
+- **A finished season cannot be replayed,** because its log is deleted. Only the final
+  leaderboard remains. The deletion frees space for new rows, but PostgreSQL does not
+  necessarily return it to the operating system.
 - **Publishing shares a thread with the sequencer.** Hundreds of clients on a busy
   market delay orders, as the benchmark shows.
 - **The log grows while somebody watches the demo.** With default settings the bots
-  send roughly ten commands per second. A forgotten browser tab or `watch:market` keeps them busy.
+  send roughly ten commands per second. A forgotten browser tab or `watch:market` keeps
+  them busy.
 - **Viewers are counted by what clients say.** The count is a convenience for the
   bots and not protected against false information.
 - **Bots label themselves.** A program that does not is ranked among people.

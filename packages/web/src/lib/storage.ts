@@ -3,6 +3,7 @@ import type { OrderRequest } from '@tickforge/client';
 const TOKEN = 'tickforge.token';
 const LANGUAGE = 'tickforge.language';
 const TOUR = 'tickforge.tour';
+const SEASON = 'tickforge.season';
 const PENDING_ORDER = 'tickforge.pending-order';
 
 /** Browsers can refuse storage. The interface then works until the page is closed. */
@@ -45,6 +46,15 @@ export const saveLanguage = (language: string) => {
 export const isTourDone = () => load(local, TOUR) === 'done';
 export const saveTourDone = () => {
   save(local, TOUR, 'done');
+};
+
+/** The last season in which this account was used. */
+export const loadSeason = (): number | null => {
+  const text = load(local, SEASON);
+  return text !== null && /^\d{1,9}$/.test(text) ? Number(text) : null;
+};
+export const saveSeason = (season: number | null) => {
+  save(local, SEASON, season === null ? null : String(season));
 };
 
 /**

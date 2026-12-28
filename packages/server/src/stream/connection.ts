@@ -5,6 +5,7 @@ import {
   type ChannelKey,
   type ChannelName,
   type ErrorMessage,
+  type Season,
   type ServerMessage,
   type SubscribeMessage,
   type UnsubscribeMessage,
@@ -26,6 +27,12 @@ export interface ConnectionOptions {
   readonly maxBufferBytes: number;
 }
 
+/** What a connection needs to know beyond the channels. */
+export interface MarketAccess {
+  readonly findAccountId: (token: string) => number | null;
+  readonly season: () => Season;
+}
+
 interface Subscription {
   readonly name: ChannelName;
   readonly isViewer: boolean;
@@ -36,7 +43,7 @@ export class Connection implements Subscriber {
   readonly #socket: WebSocket;
   readonly #feed: MarketFeed;
   readonly #options: ConnectionOptions;
-  readonly #findAccountId: (token: string) => number | null;
+  readonly #market: MarketAccess;
   readonly #subscriptions = new Map<ChannelKey, Subscription>();
   #accountId: number | null = null;
   #receivedAny = false;
@@ -49,12 +56,12 @@ export class Connection implements Subscriber {
     socket: WebSocket,
     feed: MarketFeed,
     options: ConnectionOptions,
-    findAccountId: (token: string) => number | null,
+    market: MarketAccess,
   ) {
     this.#socket = socket;
     this.#feed = feed;
     this.#options = options;
-    this.#findAccountId = findAccountId;
+    this.#market = market;
 
     socket.on('message', (data, isBinary) => {
       this.#isAlive = true;
@@ -74,6 +81,8 @@ export class Connection implements Subscriber {
       type: 'hello',
       version: PROTOCOL_VERSION,
       heartbeatMs: options.heartbeatMs,
+      time: Date.now(),
+      season: market.season(),
     });
   }
 
@@ -160,7 +169,7 @@ export class Connection implements Subscriber {
   }
 
   #authenticate(token: string): void {
-    const accountId = this.#findAccountId(token);
+    const accountId = this.#market.findAccountId(token);
     if (accountId === null) {
       this.#refuse('UNAUTHORIZED', 'Unknown API token');
       this.close(CloseCode.UNAUTHORIZED, 'Unknown API token');

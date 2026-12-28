@@ -91,7 +91,7 @@ test('screenshots', async ({ browser, market }) => {
   await mkdir(DIRECTORY, { recursive: true });
   await market.stop();
   await writeHistory(market, 240);
-  await market.start();
+  await market.start({ SEASON_LENGTH_MINUTES: '10080' });
   const stopBots = await startBots(market.url);
   try {
     // Gives the bots somebody to trade for before the first picture.

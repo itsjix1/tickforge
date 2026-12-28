@@ -263,7 +263,8 @@
     gap: 8px;
   }
 
-  .topbar .badge {
+  .topbar .badge,
+  .topbar .season {
     display: none;
   }
 
@@ -272,7 +273,10 @@
   }
 
   .practice-line {
-    display: block;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0 14px;
     margin-block-end: 6px;
     color: var(--muted);
     font-size: 13px;

@@ -16,6 +16,7 @@ export const placeOrderSchema = {
       side: { enum: ['buy', 'sell'] },
       price: { type: 'integer', minimum: 1, maximum: MAX_PRICE },
       quantity: { type: 'integer', minimum: 1, maximum: MAX_QUANTITY },
+      season: { type: 'integer', minimum: 1 },
     },
   },
 };
@@ -33,6 +34,9 @@ const query = (...names: string[]) => ({
 
 export const cancelOrderSchema = {
   params: { type: 'object', required: ['orderId'], properties: { orderId: integerText } },
+};
+export const seasonSchema = {
+  params: { type: 'object', required: ['number'], properties: { number: integerText } },
 };
 export const openOrdersSchema = query('limit', 'after');
 export const bookSchema = query('levels');

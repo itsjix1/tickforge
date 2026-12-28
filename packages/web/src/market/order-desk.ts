@@ -21,19 +21,29 @@ export class OrderDesk {
   readonly state = new Slice<DeskState>(IDLE);
   readonly #http: HttpClient;
   readonly #onUnauthorized: () => void;
+  readonly #seasonNumber: () => number | null;
   #abort = new AbortController();
 
-  constructor(http: HttpClient, onUnauthorized: () => void) {
+  constructor(
+    http: HttpClient,
+    onUnauthorized: () => void,
+    seasonNumber: () => number | null,
+  ) {
     this.#http = http;
+    this.#seasonNumber = seasonNumber;
     this.#onUnauthorized = onUnauthorized;
   }
 
   /** Returns false if another order is still in progress. */
-  submit(order: Omit<OrderRequest, 'clientOrderId'>): boolean {
+  submit(order: Omit<OrderRequest, 'clientOrderId' | 'season'>): boolean {
     if (this.state.latest.phase !== 'idle') {
       return false;
     }
-    void this.#run({ ...order, clientOrderId: newClientOrderId() }, 'sending');
+    const season = this.#seasonNumber();
+    void this.#run(
+      { ...order, clientOrderId: newClientOrderId(), ...(season !== null && { season }) },
+      'sending',
+    );
     return true;
   }
 
@@ -54,6 +64,16 @@ export class OrderDesk {
   clearResult(): void {
     if (this.state.latest.phase === 'idle' && this.state.latest.submission !== null) {
       this.state.set(IDLE);
+    }
+  }
+
+  /**
+   * For a new season, in which accepted orders do not exist any more. A refusal
+   * stays, because it may explain just that.
+   */
+  clearAccepted(): void {
+    if (this.state.latest.submission?.type === 'accepted') {
+      this.clearResult();
     }
   }
 

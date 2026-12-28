@@ -61,7 +61,10 @@ export class Trader {
   }
 
   /** Decides once and carries the plan out while `isActive` stays true. */
-  async trade(market: MarketView, isActive: () => boolean): Promise<void> {
+  async trade(
+    { season, ...market }: MarketView & { readonly season: number | null },
+    isActive: () => boolean,
+  ): Promise<void> {
     const client = await this.#openAccount();
     await this.#declareBot(client);
     const [account, openOrders] = await Promise.all([client.account(), client.openOrders()]);
@@ -81,7 +84,7 @@ export class Trader {
       const quantity = Math.min(quote.quantity, budget.affordable(quote));
       if (quantity >= 1 && isActive()) {
         budget.spend(quote, quantity);
-        await this.#place(client, { ...quote, quantity });
+        await this.#place(client, { ...quote, quantity }, season);
       }
     }
   }
@@ -170,10 +173,14 @@ export class Trader {
     });
   }
 
-  async #place(client: HttpClient, quote: Quote): Promise<void> {
+  async #place(client: HttpClient, quote: Quote, season: number | null): Promise<void> {
     const { limiter, runId, stopping, name, log } = this.#options;
     this.#orderCount += 1;
-    const order = { ...quote, clientOrderId: `${name}-${runId}-${this.#orderCount}` };
+    const order = {
+      ...quote,
+      clientOrderId: `${name}-${runId}-${this.#orderCount}`,
+      ...(season !== null && { season }),
+    };
     await limiter.take(stopping);
     let isRetry = false;
     try {

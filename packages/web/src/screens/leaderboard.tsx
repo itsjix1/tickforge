@@ -1,16 +1,31 @@
 import { useEffect, useState } from 'react';
-import type { AccountKind, Leaderboard, LeaderboardEntry } from '@tickforge/client';
+import type {
+  AccountKind,
+  FinishedSeason,
+  Leaderboard,
+  LeaderboardEntry,
+  Seasons,
+} from '@tickforge/client';
 import { Empty, Loading, Num } from '../components/basics.tsx';
 import { DirectionIcon } from '../components/icons.tsx';
+import { describeEnd, hasSeasons } from '../components/season.tsx';
 import { useText } from '../i18n/language.tsx';
-import { formatQuantity, formatReturn } from '../lib/format.ts';
+import { formatDay, formatMinute, formatQuantity, formatReturn } from '../lib/format.ts';
+import { useSlice } from '../lib/slice.ts';
 import { useSession } from '../market/context.ts';
 
 const REFRESH_MS = 5_000;
 
-function useLeaderboard() {
+interface Result {
+  readonly number: number | null;
+  readonly board: Leaderboard | FinishedSeason;
+}
+
+/** The current leaderboard, or for the number of a finished season its last one. */
+function useLeaderboard(number: number | null) {
   const session = useSession();
-  const [data, setData] = useState<Leaderboard | null>(null);
+  const [result, setResult] = useState<Result | null>(null);
+  const [seasons, setSeasons] = useState<Seasons | null>(null);
   const [hasFailed, setHasFailed] = useState(false);
   useEffect(() => {
     let isOpen = true;
@@ -19,9 +34,13 @@ function useLeaderboard() {
         return;
       }
       try {
-        const next = await session.http.leaderboard();
+        const [board, nextSeasons] = await Promise.all([
+          number === null ? session.http.leaderboard() : session.http.finishedSeason(number),
+          session.http.seasons(),
+        ]);
         if (isOpen) {
-          setData(next);
+          setResult({ number, board });
+          setSeasons(nextSeasons);
           setHasFailed(false);
         }
       } catch (error) {
@@ -36,8 +55,8 @@ function useLeaderboard() {
       isOpen = false;
       clearInterval(timer);
     };
-  }, [session]);
-  return { data, hasFailed };
+  }, [session, number]);
+  return { board: result?.number === number ? result.board : null, seasons, hasFailed };
 }
 
 function Return({ bps }: { readonly bps: number }) {
@@ -99,20 +118,71 @@ function Ranking({
   );
 }
 
+function SeasonChoice({
+  seasons: { current, finished },
+  chosen,
+  onChoose,
+}: {
+  readonly seasons: Seasons;
+  readonly chosen: number | null;
+  readonly onChoose: (number: number | null) => void;
+}) {
+  const text = useText().season;
+  const name = (number: number) => text.name(formatQuantity(number));
+  return (
+    <p className="season-choice">
+      <label htmlFor="season">{text.choose}</label>
+      <select
+        id="season"
+        value={chosen ?? ''}
+        onChange={({ target }) => {
+          onChoose(target.value === '' ? null : Number(target.value));
+        }}
+      >
+        <option value="">{text.current(name(current.number))}</option>
+        {finished.map(({ number }) => (
+          <option key={number} value={number}>
+            {name(number)}
+          </option>
+        ))}
+      </select>
+    </p>
+  );
+}
+
+/** Own place in a finished season, if it is among those that were kept. */
+function findOwn({ people, bots }: FinishedSeason, name: string | undefined) {
+  return [...people, ...bots].find((entry) => entry.name === name) ?? null;
+}
+
 export function LeaderboardScreen() {
-  const text = useText().leaderboard;
-  const { data, hasFailed } = useLeaderboard();
-  const own = data?.you ?? null;
+  const { leaderboard: text, season: seasonText } = useText();
+  const session = useSession();
+  const [chosen, setChosen] = useState<number | null>(null);
+  const { board, seasons, hasFailed } = useLeaderboard(chosen);
+  const withSeasons = hasSeasons(useSlice(session.season));
+  const ownName = useSlice(session.profile)?.name;
+  const own = board === null ? null : 'you' in board ? board.you : findOwn(board, ownName);
   return (
     <div className="page">
       <h1>{text.heading}</h1>
-      <p className="lead">{text.intro}</p>
+      <p className="lead">{withSeasons ? seasonText.intro : text.intro}</p>
+      {seasons !== null && seasons.finished.length > 0 && (
+        <SeasonChoice seasons={seasons} chosen={chosen} onChoose={setChosen} />
+      )}
+      {withSeasons && board !== null && (
+        <p className="hint">
+          {'season' in board
+            ? describeEnd(board.season, seasonText)
+            : seasonText.ended(formatDay(board.endedAt), formatMinute(board.endedAt))}
+        </p>
+      )}
       {hasFailed && (
         <p className="banner" role="status">
           {text.failed}
         </p>
       )}
-      {data === null ? (
+      {board === null ? (
         !hasFailed && <Loading>{text.loading}</Loading>
       ) : (
         <>
@@ -123,8 +193,8 @@ export function LeaderboardScreen() {
             </p>
           )}
           <div className="rankings">
-            <Ranking kind="person" entries={data.people} own={own?.name ?? null} />
-            <Ranking kind="bot" entries={data.bots} own={own?.name ?? null} />
+            <Ranking kind="person" entries={board.people} own={own?.name ?? null} />
+            <Ranking kind="bot" entries={board.bots} own={own?.name ?? null} />
           </div>
         </>
       )}

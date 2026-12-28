@@ -8,6 +8,11 @@ export interface CreateAccountCommand {
   readonly type: 'createAccount';
   readonly cash: number;
   readonly asset: number;
+  /**
+   * Keeps the ID of an account from before this exchange began. Without it, the
+   * sequence number of the command becomes the ID.
+   */
+  readonly accountId?: number;
 }
 
 export interface PlaceOrderCommand {

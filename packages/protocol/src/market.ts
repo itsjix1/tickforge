@@ -66,6 +66,11 @@ export interface OrderRequest {
   /** Required for limit and IOC orders, forbidden for market orders. */
   readonly price?: number;
   readonly quantity: number;
+  /**
+   * Number of the season the order is meant for. In any other season it is refused,
+   * so that a late retry cannot trade in a new market.
+   */
+  readonly season?: number;
 }
 
 /** What happened to an order on entry. */

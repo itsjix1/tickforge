@@ -40,6 +40,14 @@ export interface ExchangeLimits {
  */
 const DEFAULT_LIMITS: ExchangeLimits = { maxAccounts: 1_000_000, maxOrders: 16_000_000 };
 
+/** Where the numbers of an earlier exchange ended. New ones continue from there. */
+export interface ExchangeOrigin {
+  readonly lastSequence: number;
+  readonly lastTradeId: number;
+}
+
+const BEGINNING: ExchangeOrigin = { lastSequence: 0, lastTradeId: 0 };
+
 /**
  * Accounts and settlement around the matching engine, for one cash/asset pair.
  *
@@ -60,20 +68,24 @@ export class Exchange {
   readonly #accounts = new Map<number, Account>();
   readonly #orders = new Map<number, Order>();
   readonly #trades: Trade[] = [];
-  #lastSequence = 0;
-  #lastTradeId = 0;
+  readonly #firstSequence: number;
+  #lastSequence: number;
+  #lastTradeId: number;
   #cashSupply = 0;
   #assetSupply = 0;
 
-  constructor(limits: ExchangeLimits = DEFAULT_LIMITS) {
+  constructor(limits: ExchangeLimits = DEFAULT_LIMITS, origin: ExchangeOrigin = BEGINNING) {
     this.#limits = limits;
+    this.#firstSequence = origin.lastSequence + 1;
+    this.#lastSequence = origin.lastSequence;
+    this.#lastTradeId = origin.lastTradeId;
   }
 
   get lastSequence(): number {
     return this.#lastSequence;
   }
 
-  /** Trades are numbered consecutively from 1. */
+  /** Trades are numbered consecutively, from 1 unless there was an earlier exchange. */
   get lastTradeId(): number {
     return this.#lastTradeId;
   }
@@ -181,7 +193,11 @@ export class Exchange {
     };
   }
 
-  #createAccount(accountId: number, { cash, asset }: CreateAccountCommand): Outcome {
+  #createAccount(sequence: number, command: CreateAccountCommand): Outcome {
+    const { cash, asset, accountId = sequence } = command;
+    if (accountId !== sequence && !this.#isEarlierAccountId(accountId)) {
+      return reject('INVALID_COMMAND', 'Only an unused ID from before can be kept');
+    }
     if (!isAmount(cash) || !isAmount(asset)) {
       return reject('INVALID_AMOUNT', 'Opening balances must be non-negative safe integers');
     }
@@ -205,6 +221,16 @@ export class Exchange {
     };
     this.#accounts.set(accountId, account);
     return { type: 'accountCreated', account: viewAccount(account) };
+  }
+
+  /** Such an ID can never be the sequence number of a command of this exchange. */
+  #isEarlierAccountId(accountId: number): boolean {
+    return (
+      Number.isSafeInteger(accountId) &&
+      accountId > 0 &&
+      accountId < this.#firstSequence &&
+      !this.#accounts.has(accountId)
+    );
   }
 
   #placeOrder(orderId: number, timestamp: number, command: PlaceOrderCommand): Outcome {

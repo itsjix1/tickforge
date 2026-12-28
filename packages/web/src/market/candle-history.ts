@@ -17,6 +17,7 @@ export class CandleHistory {
   #isReady = false;
   #hasOlder = true;
   #isLoading = false;
+  #epoch = 0;
 
   constructor(load: LoadCandles) {
     this.#load = load;
@@ -52,6 +53,15 @@ export class CandleHistory {
     this.#emit({ type: 'reset' });
   }
 
+  /** Forgets everything, because the market started again. */
+  clear(): void {
+    this.#epoch += 1;
+    this.#candles = [];
+    this.#isReady = false;
+    this.#hasOlder = true;
+    this.#emit({ type: 'reset' });
+  }
+
   update(changes: readonly Candle[]): void {
     for (const candle of changes) {
       const last = this.#candles.at(-1);
@@ -71,10 +81,11 @@ export class CandleHistory {
       return;
     }
     this.#isLoading = true;
+    const epoch = this.#epoch;
     try {
       const older = await this.#load(first.openTime, PAGE);
       // A snapshot may have replaced everything in the meantime.
-      if (this.#candles[0]?.openTime === first.openTime) {
+      if (epoch === this.#epoch && this.#candles[0]?.openTime === first.openTime) {
         this.#hasOlder = older.length === PAGE;
         if (older.length > 0) {
           this.#candles = [...older, ...this.#candles];

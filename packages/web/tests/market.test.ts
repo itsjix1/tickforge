@@ -77,6 +77,25 @@ describe('CandleHistory', () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
+  it('forgets everything for a new season, also a page that is on its way', async () => {
+    let answer: (candles: Candle[]) => void = () => undefined;
+    const history = new CandleHistory(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    history.replace([candle(120)]);
+    const loading = history.loadOlder();
+    history.clear();
+    expect([history.isReady, history.candles]).toEqual([false, []]);
+    // The new season can begin in the minute in which the old one ended.
+    history.replace([candle(120, 9)]);
+    answer([candle(60)]);
+    await loading;
+    expect(times(history)).toEqual([120]);
+  });
+
   it('keeps old candles after a reconnect only if nothing is missing between', () => {
     const history = new CandleHistory(() => Promise.resolve([]));
     history.replace([candle(0), candle(60), candle(120)]);

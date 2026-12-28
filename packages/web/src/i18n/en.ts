@@ -1,3 +1,5 @@
+import type { TimeLeft } from '../lib/time-left.ts';
+
 /** Every text of the interface. `ar.ts` must have the same shape. */
 export const en = {
   title: 'Tickforge practice market',
@@ -173,6 +175,8 @@ export const en = {
     INSUFFICIENT_CASH: 'Not placed: the price moved and the order now costs more than your cash.',
     INSUFFICIENT_ASSET: 'Not placed: you do not have enough available units.',
     NOTIONAL_TOO_LARGE: 'Not placed: the order is too large.',
+    SEASON_ENDED:
+      'The season of this order has ended, and the order with it. Your new balances are unchanged.',
     QUEUE_FULL: 'Not placed: the market is very busy. Try again in a moment.',
     UNAVAILABLE: 'Not placed: the market is restarting. Try again in a moment.',
     other: 'Not placed: the market refused this order.',
@@ -240,6 +244,34 @@ export const en = {
     loading: 'Loading the leaderboard',
     failed: 'The leaderboard is not available right now. We keep trying.',
     yourRank: 'Your rank',
+  },
+
+  season: {
+    name: (number: string) => `Season ${number}`,
+    left: ({ days, hours, minutes }: TimeLeft) =>
+      days > 0
+        ? `${days} d ${hours} h left`
+        : hours > 0
+          ? `${hours} h ${minutes} min left`
+          : minutes > 0
+            ? `${minutes} min left`
+            : 'Less than a minute left',
+    ending: 'Ending now',
+    started: (number: string) =>
+      `Season ${number} has begun. Everybody starts again with the same balances. Your account and your name stay.`,
+    choose: 'Season',
+    current: (name: string) => `${name} (now)`,
+    intro:
+      'Return since the season began, or since the account was opened if that was later. You appear after your first trade.',
+    endsAt: (day: string, time: string) => `This season ends on ${day} at ${time}.`,
+    endsAfter: (count: string) =>
+      `This season ends after ${count} more orders and cancellations in the whole market.`,
+    endsAtOrAfter: (day: string, time: string, count: string) =>
+      `This season ends on ${day} at ${time}, or earlier after ${count} more orders and cancellations in the whole market.`,
+    endsNever: 'This season has no planned end.',
+    ended: (day: string, time: string) => `Final result. This season ended on ${day} at ${time}.`,
+    about:
+      'The market runs in seasons. When one ends, its orders and trades are removed and everybody starts again with the same balances. The final leaderboard is kept.',
   },
 
   help: {

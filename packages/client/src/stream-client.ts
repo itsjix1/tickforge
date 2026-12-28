@@ -14,8 +14,10 @@ import {
   type ChannelName,
   type ClientMessage,
   type HeartbeatMessage,
+  type HelloMessage,
   type OpenOrder,
   type OrderUpdate,
+  type Season,
   type ServerMessage,
   type SnapshotMessage,
   type Trade,
@@ -58,6 +60,16 @@ export interface AccountState {
 
 export interface StreamHandlers {
   onStatus?(status: StreamStatus): void;
+  /**
+   * The season, with every connection. `time` is the server's clock. If `isNew`,
+   * another season was seen before: the first events that follow have `isInitial`
+   * set, and nothing from earlier counts any more.
+   */
+  onSeason?(event: {
+    readonly season: Season;
+    readonly time: number;
+    readonly isNew: boolean;
+  }): void;
   /** The book changed or was synchronized again. */
   onBook?(book: OrderBook): void;
   /**
@@ -143,6 +155,7 @@ export class StreamClient {
   #silenceLimitMs = CONNECT_TIMEOUT_MS;
   #watchdog: ReturnType<typeof setTimeout> | undefined;
   #reconnect: ReturnType<typeof setTimeout> | undefined;
+  #seasonNumber: number | null = null;
   #lastTradeId: number | null = null;
   #lastFillTradeId: number | null = null;
   #openOrders = new Map<number, OpenOrder>();
@@ -167,6 +180,11 @@ export class StreamClient {
 
   get status(): StreamStatus {
     return this.#status;
+  }
+
+  /** Number of the season, or `null` before the first connection. */
+  get seasonNumber(): number | null {
+    return this.#seasonNumber;
   }
 
   get accountState(): AccountState | null {
@@ -348,6 +366,7 @@ export class StreamClient {
         this.#connectedAt = performance.now();
         this.#silenceLimitMs = message.heartbeatMs * MISSED_HEARTBEATS;
         this.#resetWatchdog();
+        this.#enterSeason(message);
         if (this.#options.token !== undefined) {
           this.#send({ type: 'auth', token: this.#options.token });
         }
@@ -372,6 +391,16 @@ export class StreamClient {
         // Confirmations, and message types added by newer servers.
         break;
     }
+  }
+
+  #enterSeason({ season, time }: HelloMessage): void {
+    const isNew = this.#seasonNumber !== null && this.#seasonNumber !== season.number;
+    this.#seasonNumber = season.number;
+    if (isNew) {
+      this.#lastTradeId = null;
+      this.#lastFillTradeId = null;
+    }
+    this.#handlers.onSeason?.({ season, time, isNew });
   }
 
   #receiveSnapshot(message: SnapshotMessage): void {

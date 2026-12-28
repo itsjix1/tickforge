@@ -36,7 +36,19 @@ it('ranks people and bots separately by their return and shows nothing private',
     await openAccount(url),
     await openAccount(url),
   ];
-  expect(await leaderboardOf(url)).toEqual({ price: null, people: [], bots: [], you: null });
+  const season = {
+    number: 1,
+    startedAt: expect.any(Number) as number,
+    endsAt: null,
+    commandsLeft: null,
+  };
+  expect(await leaderboardOf(url)).toEqual({
+    season,
+    price: null,
+    people: [],
+    bots: [],
+    you: null,
+  });
   expect((await profileOf(url, buyer)).opening.price).toBeNull();
 
   const declare = () => call(url, 'POST', '/v1/account/bot', { token: bot.token });
@@ -60,6 +72,7 @@ it('ranks people and bots separately by their return and shows nothing private',
     bot: (await profileOf(url, bot)).name,
   };
   const expected = {
+    season,
     // One unit at 200 does not change what everybody's assets are worth.
     price: 100,
     people: [

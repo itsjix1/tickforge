@@ -9,6 +9,7 @@ import type {
   Side,
   Trade,
 } from './market.ts';
+import type { Season } from './portfolio.ts';
 
 /**
  * Changes only when existing clients would break. Clients must ignore message
@@ -28,7 +29,7 @@ export const SNAPSHOT_ORDERS = 1_000;
 export const CloseCode = {
   /** The server is shutting down. */
   GOING_AWAY: 1001,
-  /** The server is rebuilding its state. Reconnect and subscribe again. */
+  /** The state was rebuilt or a season began. Reconnect and subscribe again. */
   RESTARTING: 1012,
   INVALID_MESSAGE: 4000,
   /** The token is unknown. Reconnecting with it is pointless. */
@@ -81,6 +82,10 @@ export interface HelloMessage {
   readonly version: number;
   /** The server sends at least one message in this time. */
   readonly heartbeatMs: number;
+  /** The server's clock, against which the end of the season can be measured. */
+  readonly time: number;
+  /** As of this moment. The end of the season closes the connection. */
+  readonly season: Season;
 }
 
 export interface AuthenticatedMessage {

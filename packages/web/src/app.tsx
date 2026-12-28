@@ -12,6 +12,7 @@ import {
   isTourDone,
   loadToken,
   savePendingOrder,
+  saveSeason,
   saveToken,
   saveTourDone,
 } from './lib/storage.ts';
@@ -26,10 +27,10 @@ import { WelcomeScreen } from './screens/welcome.tsx';
 const NEW_TICKET: Ticket = { side: 'buy', type: 'limit', price: '', quantity: '' };
 const MAX_NOTICES = 3;
 
-/** Fills are put into words when they are shown, in the language of that moment. */
+/** Events are put into words when they are shown, in the language of that moment. */
 interface MarketNotice {
   readonly id: number;
-  readonly content: string | AccountFill;
+  readonly content: string | AccountFill | { readonly newSeason: number };
   readonly tone: Notice['tone'];
 }
 
@@ -44,9 +45,15 @@ function addNotices(
   );
 }
 
-function describe(content: MarketNotice['content'], { order, orders }: Messages): string {
+function describe(
+  content: MarketNotice['content'],
+  { order, orders, season }: Messages,
+): string {
   if (typeof content === 'string') {
     return content;
+  }
+  if ('newSeason' in content) {
+    return season.started(formatQuantity(content.newSeason));
   }
   const { side, quantity, price } = content;
   const verb = side === 'buy' ? order.bought : order.sold;
@@ -71,6 +78,11 @@ function Market({ token, onExpired }: { readonly token: string; readonly onExpir
     () =>
       new MarketSession(location.origin, token, {
         onUnauthorized: onExpired,
+        onNewSeason: (number) => {
+          setNotices((current) =>
+            addNotices(current, [{ content: { newSeason: number }, tone: 'info' }]),
+          );
+        },
         onMakerFills: (fills) => {
           setNotices((current) =>
             addNotices(
@@ -145,12 +157,14 @@ export function App() {
   const [isExpired, setIsExpired] = useState(false);
   const start = (next: string) => {
     saveToken(next);
+    saveSeason(null);
     setIsExpired(false);
     setToken(next);
   };
   const expire = useCallback(() => {
     saveToken(null);
     savePendingOrder(null);
+    saveSeason(null);
     setIsExpired(true);
     setToken(null);
   }, []);

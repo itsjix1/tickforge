@@ -3,7 +3,7 @@ import type { Account } from './market.ts';
 /** Bots declare themselves. Everybody else counts as a person. */
 export type AccountKind = 'person' | 'bot';
 
-/** What an account started with. */
+/** What an account started the current season with. */
 export interface OpeningBalance {
   readonly cash: number;
   readonly asset: number;
@@ -34,8 +34,23 @@ export interface LeaderboardEntry {
   readonly returnBps: number;
 }
 
-/** Contains only accounts that have traded. Best return first. */
-export interface Leaderboard {
+/** The current season. At its end the market starts again with new balances. */
+export interface Season {
+  /** From 1. */
+  readonly number: number;
+  /** Milliseconds since the Unix epoch, like all times. */
+  readonly startedAt: number;
+  /** `null` if seasons do not end at a certain time. */
+  readonly endsAt: number | null;
+  /**
+   * Commands until the log is full, which ends the season as well. `null` if there
+   * is no such limit.
+   */
+  readonly commandsLeft: number | null;
+}
+
+/** The final leaderboard of a season, or the current one. Best return first. */
+export interface FinalLeaderboard {
   /**
    * Reference price, at which all assets are valued: the median price of the last
    * 5,000 units traded. One small trade cannot set it.
@@ -43,6 +58,23 @@ export interface Leaderboard {
   readonly price: number | null;
   readonly people: readonly LeaderboardEntry[];
   readonly bots: readonly LeaderboardEntry[];
+}
+
+export interface FinishedSeason extends FinalLeaderboard {
+  readonly number: number;
+  readonly startedAt: number;
+  readonly endedAt: number;
+}
+
+export interface Seasons {
+  readonly current: Season;
+  /** The latest seasons, newest first. */
+  readonly finished: readonly Pick<FinishedSeason, 'number' | 'startedAt' | 'endedAt'>[];
+}
+
+/** Contains only accounts that have traded in this season. */
+export interface Leaderboard extends FinalLeaderboard {
+  readonly season: Season;
   /** Own entry of an authenticated request, also if it is not in the lists. */
   readonly you: (LeaderboardEntry & { readonly kind: AccountKind }) | null;
 }
@@ -57,8 +89,8 @@ export interface Performance {
 
 /**
  * Compares an account with its opening balance, both at the reference price of
- * their time. The amounts are exact: their
- * sums can exceed the safe integer range, hence `bigint`.
+ * their time. The amounts are exact: their sums can exceed the safe integer range,
+ * hence `bigint`.
  *
  * Returns `null` as long as there is no price, and for an opening value of zero.
  */

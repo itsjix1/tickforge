@@ -4,6 +4,7 @@ import type { Screen } from '../lib/hooks.ts';
 import { useSlice } from '../lib/slice.ts';
 import { useSession } from '../market/context.ts';
 import { HelpIcon, LeaderboardIcon, LogoIcon, PortfolioIcon, TradeIcon } from './icons.tsx';
+import { SeasonStatus } from './season.tsx';
 
 export function LanguageButton() {
   const { language, text, toggle } = useLanguage();
@@ -118,11 +119,15 @@ export function Shell({
             Tickforge
           </span>
           <span className="badge">{text.practiceLong}</span>
+          <SeasonStatus />
           <span className="spacer" />
           <ConnectionStatus />
           <LanguageButton />
         </header>
-        <p className="practice-line">{text.practiceLong}</p>
+        <p className="practice-line">
+          <span>{text.practiceLong}</span>
+          <SeasonStatus />
+        </p>
         <ConnectionBanner />
         <main id="content" tabIndex={-1}>
           {children}

@@ -1,21 +1,36 @@
-import { Exchange, type Outcome } from '@tickforge/exchange';
+import { Exchange, type ExchangeOrigin, type Outcome } from '@tickforge/exchange';
 import {
   SNAPSHOT_FILLS,
   type AccountFill,
+  type AccountKind,
   type AccountProfile,
   type CandleInterval,
 } from '@tickforge/protocol';
 import { CandleSeries } from './candles.ts';
-import type { LogEntry } from './log-format.ts';
+import type {
+  CreateAccountLogCommand,
+  LogEntry,
+  RestoreAccountLogCommand,
+} from './log-format.ts';
 import { accountName } from './names.ts';
 import { ReferencePrice } from './reference-price.ts';
 
 /** Outcomes of the exchange, and of commands that do not concern it. */
 export type ServerOutcome = Outcome | { readonly type: 'botDeclared' };
 
-/** Everything the server derives from the log. Replaying it gives equal state. */
+/** The end of the season before, after which everything starts again. */
+export interface SeasonOrigin extends ExchangeOrigin {
+  readonly number: number;
+  readonly endedAt: number;
+}
+
+/**
+ * Everything the server derives from the log of one season. Replaying it gives
+ * equal state.
+ */
 export class ServerState {
-  readonly exchange = new Exchange();
+  readonly seasonNumber: number;
+  readonly exchange: Exchange;
   readonly candles: Readonly<Record<CandleInterval, CandleSeries>> = {
     '1m': new CandleSeries('1m'),
     '5m': new CandleSeries('5m'),
@@ -26,9 +41,36 @@ export class ServerState {
   readonly #profiles = new Map<number, AccountProfile>();
   readonly #referencePrice = new ReferencePrice();
   #lastPrice: number | null = null;
+  #startedAt: number | null;
+  #commandCount = 0;
+
+  /** Without an earlier season, the first command is the beginning. */
+  constructor(previous: SeasonOrigin | null = null) {
+    this.seasonNumber = previous === null ? 1 : previous.number + 1;
+    this.exchange = new Exchange(undefined, previous ?? undefined);
+    this.#startedAt = previous?.endedAt ?? null;
+  }
+
+  /** `null` as long as the first season has no command. */
+  get startedAt(): number | null {
+    return this.#startedAt;
+  }
+
+  /** Commands of this season, without the accounts carried over from the last. */
+  get commandCount(): number {
+    return this.#commandCount;
+  }
 
   apply(entry: LogEntry): ServerOutcome {
     const { sequence, timestamp, command } = entry;
+    this.#startedAt ??= timestamp;
+    if (command.type === 'restoreAccount') {
+      return this.#openAccount(entry, command, command.isBot ? 'bot' : 'person');
+    }
+    this.#commandCount += 1;
+    if (command.type === 'createAccount') {
+      return this.#openAccount(entry, command, 'person');
+    }
     if (command.type === 'declareBot') {
       this.exchange.skip(sequence);
       const profile = this.#profiles.get(command.accountId);
@@ -38,22 +80,7 @@ export class ServerState {
       return { type: 'botDeclared' };
     }
     const outcome = this.exchange.apply({ sequence, timestamp, command });
-    if (command.type === 'createAccount' && outcome.type === 'accountCreated') {
-      const { accountId } = outcome.account;
-      this.#accountsByTokenHash.set(command.tokenHash, accountId);
-      this.#profiles.set(accountId, {
-        accountId,
-        name: accountName(this.#profiles.size),
-        kind: 'person',
-        opening: {
-          cash: command.cash,
-          asset: command.asset,
-          price: this.#lastPrice,
-          referencePrice: this.referencePrice,
-          timestamp,
-        },
-      });
-    } else if (outcome.type === 'orderPlaced') {
+    if (outcome.type === 'orderPlaced') {
       for (const { accountId, fill } of this.fillsOf(outcome)) {
         this.#remember(accountId, fill);
       }
@@ -73,6 +100,16 @@ export class ServerState {
 
   findAccountId(tokenHash: string): number | null {
     return this.#accountsByTokenHash.get(tokenHash) ?? null;
+  }
+
+  /** All accounts in the order in which they were opened, which their names follow. */
+  *accounts(): Generator<{ readonly profile: AccountProfile; readonly tokenHash: string }> {
+    for (const [tokenHash, accountId] of this.#accountsByTokenHash) {
+      const profile = this.#profiles.get(accountId);
+      if (profile !== undefined) {
+        yield { profile, tokenHash };
+      }
+    }
   }
 
   /** Price of the last trade. */
@@ -125,6 +162,37 @@ export class ServerState {
         }
       }
     }
+  }
+
+  #openAccount(
+    { sequence, timestamp }: LogEntry,
+    command: CreateAccountLogCommand | RestoreAccountLogCommand,
+    kind: AccountKind,
+  ): Outcome {
+    const { cash, asset, tokenHash } = command;
+    const outcome = this.exchange.apply({
+      sequence,
+      timestamp,
+      command: {
+        type: 'createAccount',
+        cash,
+        asset,
+        ...(command.type === 'restoreAccount' && { accountId: command.accountId }),
+      },
+    });
+    if (outcome.type === 'accountCreated') {
+      const { accountId } = outcome.account;
+      const name = accountName(this.#profiles.size);
+      const { lastPrice: price, referencePrice } = this;
+      this.#accountsByTokenHash.set(tokenHash, accountId);
+      this.#profiles.set(accountId, {
+        accountId,
+        name,
+        kind,
+        opening: { cash, asset, price, referencePrice, timestamp },
+      });
+    }
+    return outcome;
   }
 
   /** Happens once. Accounts opened before had no price to start from. */

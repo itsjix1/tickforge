@@ -1,9 +1,14 @@
 import { BestPrices } from '../components/market-header.tsx';
+import { hasSeasons } from '../components/season.tsx';
 import { useText } from '../i18n/language.tsx';
+import { useSlice } from '../lib/slice.ts';
+import { useSession } from '../market/context.ts';
 
 export function HelpScreen({ onTour }: { readonly onTour: () => void }) {
   const text = useText();
   const { help } = text;
+  const season = useSlice(useSession().season);
+  const about = hasSeasons(season) ? [text.season.about, ...help.about] : help.about;
   return (
     <div className="page">
       <h1>{help.heading}</h1>
@@ -23,7 +28,7 @@ export function HelpScreen({ onTour }: { readonly onTour: () => void }) {
       <section className="card about-card" aria-labelledby="about-heading">
         <h2 id="about-heading">{help.aboutHeading}</h2>
         <ul>
-          {help.about.map((line) => (
+          {about.map((line) => (
             <li key={line}>{line}</li>
           ))}
         </ul>

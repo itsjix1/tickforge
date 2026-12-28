@@ -1,8 +1,9 @@
 import { parseProxies } from './client-address.ts';
 import type { LimitOptions } from './limits.ts';
+import type { SeasonOptions } from './seasons.ts';
 import type { StreamOptions } from './stream/stream-server.ts';
 
-export interface Config {
+export interface Config extends SeasonOptions {
   readonly databaseUrl: string;
   readonly host: string;
   /** Zero picks a free port. */
@@ -55,6 +56,8 @@ export function loadConfig(env: Environment): Config {
     lockTimeoutMs: integer('LOCK_TIMEOUT_MS', 10_000, 0, 600_000),
     demoCash: integer('DEMO_CASH', 1_000_000, 0, Number.MAX_SAFE_INTEGER),
     demoAsset: integer('DEMO_ASSET', 10_000, 0, Number.MAX_SAFE_INTEGER),
+    seasonLengthMs: integer('SEASON_LENGTH_MINUTES', 0, 0, 5_256_000) * 60_000,
+    seasonMaxCommands: integer('SEASON_MAX_COMMANDS', 0, 0, 1_000_000_000),
     webRoot: env.WEB_ROOT === undefined || env.WEB_ROOT === '' ? null : env.WEB_ROOT,
     stream: {
       bookIntervalMs: integer('STREAM_BOOK_INTERVAL_MS', 100, 1, 60_000),

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Client } from 'pg';
 import { inject } from 'vitest';
 import { decodeCommand, type LogEntry } from '../../src/log-format.ts';
+import type { SeasonRecord } from '../../src/seasons.ts';
 import { ServerState, type ServerOutcome } from '../../src/state.ts';
 
 /** Runs a query on its own connection, independent of any server under test. */
@@ -29,6 +30,33 @@ export async function createDatabase(): Promise<string> {
   return url.href;
 }
 
+/** Every season that has ended, oldest first. */
+export async function readSeasons(url: string): Promise<SeasonRecord[]> {
+  const rows = await query<{
+    number: number;
+    started_at_ms: string;
+    ended_at_ms: string;
+    last_sequence: string;
+    last_trade_id: string;
+    leaderboard: object;
+  }>(
+    url,
+    'SELECT * FROM finished_seasons ORDER BY number',
+  );
+  return rows.map(
+    (row) =>
+      ({
+        number: row.number,
+        startedAt: Number(row.started_at_ms),
+        endedAt: Number(row.ended_at_ms),
+        lastSequence: Number(row.last_sequence),
+        lastTradeId: Number(row.last_trade_id),
+        ...row.leaderboard,
+      }) as SeasonRecord,
+  );
+}
+
+/** The whole table, which can still contain entries of finished seasons. */
 export async function readLog(url: string): Promise<LogEntry[]> {
   const rows = await query<{
     sequence: string;
@@ -48,9 +76,12 @@ export interface CleanReplay {
   readonly results: readonly { readonly entry: LogEntry; readonly outcome: ServerOutcome }[];
 }
 
-/** Rebuilds the state from the stored log without using the server. */
+/** Rebuilds the state of the current season from the stored log without using the server. */
 export async function replayLog(url: string): Promise<CleanReplay> {
-  const state = new ServerState();
-  const results = (await readLog(url)).map((entry) => ({ entry, outcome: state.apply(entry) }));
+  const previous = (await readSeasons(url)).at(-1);
+  const state = new ServerState(previous);
+  const results = (await readLog(url))
+    .filter(({ sequence }) => sequence > (previous?.lastSequence ?? 0))
+    .map((entry) => ({ entry, outcome: state.apply(entry) }));
   return { state, results };
 }

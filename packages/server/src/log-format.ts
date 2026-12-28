@@ -27,11 +27,25 @@ export interface DeclareBotLogCommand {
   readonly accountId: number;
 }
 
+/**
+ * Carries an account over into a new season with a new opening balance. Only the
+ * first entries of a season are of this kind.
+ */
+export interface RestoreAccountLogCommand {
+  readonly type: 'restoreAccount';
+  readonly accountId: number;
+  readonly cash: number;
+  readonly asset: number;
+  readonly tokenHash: string;
+  readonly isBot: boolean;
+}
+
 export type LogCommand =
   | CreateAccountLogCommand
   | PlaceOrderCommand
   | CancelOrderCommand
-  | DeclareBotLogCommand;
+  | DeclareBotLogCommand
+  | RestoreAccountLogCommand;
 
 export interface LogEntry {
   readonly sequence: number;
@@ -63,10 +77,15 @@ export function encodeCommand(command: LogCommand): string {
       const { type, accountId } = command;
       return JSON.stringify({ type, accountId });
     }
+    case 'restoreAccount': {
+      const { type, accountId, cash, asset, tokenHash, isBot } = command;
+      return JSON.stringify({ type, accountId, cash, asset, tokenHash, isBot });
+    }
   }
 }
 
 const isInteger = (value: unknown) => Number.isSafeInteger(value);
+const isBoolean = (value: unknown) => typeof value === 'boolean';
 const isString = (value: unknown) => typeof value === 'string';
 
 const FIELDS: Record<LogCommand['type'], Record<string, (value: unknown) => boolean>> = {
@@ -81,7 +100,17 @@ const FIELDS: Record<LogCommand['type'], Record<string, (value: unknown) => bool
   },
   cancelOrder: { accountId: isInteger, orderId: isInteger },
   declareBot: { accountId: isInteger },
+  restoreAccount: {
+    accountId: isInteger,
+    cash: isInteger,
+    asset: isInteger,
+    tokenHash: isString,
+    isBot: isBoolean,
+  },
 };
+
+const isCommandType = (type: unknown): type is LogCommand['type'] =>
+  typeof type === 'string' && Object.hasOwn(FIELDS, type);
 
 export function decodeCommand(version: number, payload: unknown): LogCommand {
   if (version !== 1 && version !== LOG_VERSION) {
@@ -92,12 +121,7 @@ export function decodeCommand(version: number, payload: unknown): LogCommand {
   }
   const command = payload as Readonly<Record<string, unknown>>;
   const { type } = command;
-  if (
-    type !== 'createAccount' &&
-    type !== 'placeOrder' &&
-    type !== 'cancelOrder' &&
-    type !== 'declareBot'
-  ) {
+  if (!isCommandType(type)) {
     throw new CorruptLogError('Unknown command type');
   }
   for (const [name, isValid] of Object.entries(FIELDS[type])) {

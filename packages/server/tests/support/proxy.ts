@@ -9,25 +9,35 @@ interface Link {
   readonly buffer: Buffer[];
 }
 
+interface Control {
+  refusing: boolean;
+  isForwarded: (direction: 'request' | 'response', data: Buffer) => boolean;
+}
+
 /**
  * Sits between a server and PostgreSQL to produce network failures at exact
  * points. Holding affects the connections that exist at that moment.
  */
 export class DatabaseProxy {
+  /**
+   * Sees everything before it is forwarded. If it returns false, that part is lost.
+   */
+  onData: ((direction: 'request' | 'response', data: Buffer) => boolean) | null = null;
   readonly url: string;
   readonly #links: Set<Link>;
-  readonly #control: { refusing: boolean };
+  readonly #control: Control;
 
-  private constructor(url: string, links: Set<Link>, control: { refusing: boolean }) {
+  private constructor(url: string, links: Set<Link>, control: Control) {
     this.url = url;
     this.#links = links;
     this.#control = control;
+    control.isForwarded = (direction, data) => this.onData?.(direction, data) ?? true;
   }
 
   static async start(databaseUrl: string): Promise<DatabaseProxy> {
     const target = new URL(databaseUrl);
     const links = new Set<Link>();
-    const control = { refusing: false };
+    const control: Control = { refusing: false, isForwarded: () => true };
 
     const server = createServer((client) => {
       if (control.refusing) {
@@ -39,6 +49,10 @@ export class DatabaseProxy {
       links.add(link);
       const forward = (from: Socket, to: Socket, direction: Link['held']) => {
         from.on('data', (chunk) => {
+          const kind = direction === 'requests' ? 'request' : 'response';
+          if (!control.isForwarded(kind, chunk as Buffer)) {
+            return;
+          }
           if (link.held === direction) {
             link.buffer.push(Buffer.from(chunk as Buffer));
           } else {

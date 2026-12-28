@@ -9,10 +9,12 @@ import {
   type CandleInterval,
   type ChannelName,
   type OpenOrder,
+  type Season,
   type StreamStatus,
   type Trade,
 } from '@tickforge/client';
 import { Slice } from '../lib/slice.ts';
+import { loadSeason, saveSeason } from '../lib/storage.ts';
 import { CandleHistory } from './candle-history.ts';
 import { OrderDesk } from './order-desk.ts';
 
@@ -33,11 +35,18 @@ export interface OwnOrders {
   readonly hasAll: boolean;
 }
 
+export interface SeasonClock extends Season {
+  /** Add this to the time of this device to get the time of the server. */
+  readonly offsetMs: number;
+}
+
 export interface SessionEvents {
   /** The server does not know the token. */
   readonly onUnauthorized: () => void;
   /** Own resting orders were filled by somebody else. */
   readonly onMakerFills: (fills: readonly AccountFill[]) => void;
+  /** The market started again since this account was last used. */
+  readonly onNewSeason: (number: number) => void;
 }
 
 /**
@@ -59,6 +68,7 @@ export class MarketSession {
   /** Newest first. */
   readonly fills = new Slice<readonly AccountFill[] | null>(null);
   readonly profile = new Slice<AccountProfile | null>(null);
+  readonly season = new Slice<SeasonClock | null>(null);
   readonly candles: Readonly<Record<CandleInterval, CandleHistory>>;
   readonly #stream: StreamClient;
   readonly #events: SessionEvents;
@@ -71,7 +81,11 @@ export class MarketSession {
     this.#events = events;
     this.#hasAccount = token !== null;
     this.http = new HttpClient({ baseUrl, ...(token !== null && { token }) });
-    this.desk = new OrderDesk(this.http, events.onUnauthorized);
+    this.desk = new OrderDesk(
+      this.http,
+      events.onUnauthorized,
+      () => this.season.latest?.number ?? null,
+    );
     const history = (interval: CandleInterval) =>
       new CandleHistory((before, limit) => this.http.candles(interval, { before, limit }));
     this.candles = { '1m': history('1m'), '5m': history('5m'), '15m': history('15m') };
@@ -90,6 +104,22 @@ export class MarketSession {
           this.status.set(status);
           if (status === 'unauthorized') {
             events.onUnauthorized();
+          }
+        },
+        onSeason: ({ season, time, isNew }) => {
+          this.season.set({ ...season, offsetMs: time - Date.now() });
+          if (isNew) {
+            this.#startAgain();
+          }
+          if (this.#hasAccount) {
+            const known = loadSeason();
+            if (known !== season.number) {
+              saveSeason(season.number);
+            }
+            // Without storage, only a change during this visit is noticed.
+            if (isNew || (known !== null && known !== season.number)) {
+              events.onNewSeason(season.number);
+            }
           }
         },
         onBook: ({ bids, asks }) => {
@@ -114,9 +144,8 @@ export class MarketSession {
         onAccount: ({ account, openOrders, hasAllOrders }, { fills, isInitial }) => {
           this.account.set(account);
           this.orders.set({ orders: [...openOrders.values()].reverse(), hasAll: hasAllOrders });
-          this.fills.set(
-            [...fills.toReversed(), ...(this.fills.latest ?? [])].slice(0, KEPT_FILLS),
-          );
+          const known = isInitial ? [] : (this.fills.latest ?? []);
+          this.fills.set([...fills.toReversed(), ...known].slice(0, KEPT_FILLS));
           const makerFills = isInitial ? [] : fills.filter((fill) => fill.role === 'maker');
           if (makerFills.length > 0) {
             events.onMakerFills(makerFills);
@@ -170,12 +199,24 @@ export class MarketSession {
     }
   };
 
+  /** Trades, orders and balances arrive again by themselves. */
+  #startAgain(): void {
+    for (const history of Object.values(this.candles)) {
+      history.clear();
+    }
+    this.desk.clearAccepted();
+    if (this.#hasAccount) {
+      void this.#loadProfile();
+    }
+  }
+
   async #loadProfile(): Promise<void> {
     if (this.#isLoadingProfile) {
       return;
     }
     this.#isLoadingProfile = true;
     clearTimeout(this.#profileTimer);
+    const season = this.season.latest?.number;
     try {
       this.profile.set(await this.http.profile());
     } catch (error) {
@@ -184,6 +225,9 @@ export class MarketSession {
       }
     } finally {
       this.#isLoadingProfile = false;
+    }
+    if (season !== undefined && season !== this.season.latest?.number) {
+      await this.#loadProfile(); // It may show the opening balance of the old season.
     }
   }
 }

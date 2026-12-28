@@ -9,12 +9,14 @@ import {
   type CancelResult,
   type Candle,
   type CandleInterval,
+  type FinishedSeason,
   type ErrorBody,
   type Leaderboard,
   type NewAccount,
   type OpenOrder,
   type OrderRequest,
   type OrderResult,
+  type Seasons,
   type Trade,
 } from '@tickforge/protocol';
 import Fastify, {
@@ -25,7 +27,7 @@ import Fastify, {
   type FastifyRequest,
 } from 'fastify';
 import type { Config } from '../config.ts';
-import { ApiError, unavailable } from '../errors.ts';
+import { ApiError, seasonEnded, unavailable } from '../errors.ts';
 import { Leaderboards } from '../leaderboard.ts';
 import type { ClientLimits } from '../limits.ts';
 import type { Sequencer } from '../sequencer.ts';
@@ -42,6 +44,7 @@ import {
   noQuerySchema,
   openOrdersSchema,
   placeOrderSchema,
+  seasonSchema,
   tradesSchema,
 } from './schemas.ts';
 
@@ -254,8 +257,30 @@ export function registerRoutes(
     if (request.headers.authorization !== undefined) {
       authenticate(request, reply, () => undefined);
     }
-    return leaderboards.view(sequencer.state, accountIds.get(request) ?? null);
+    return leaderboards.view(sequencer.state, sequencer.season, accountIds.get(request) ?? null);
   });
+
+  app.get('/v1/seasons', { schema: noQuerySchema }, (): Seasons => ({
+    current: sequencer.season,
+    finished: sequencer.finishedSeasons.map(({ number, startedAt, endedAt }) => ({
+      number,
+      startedAt,
+      endedAt,
+    })),
+  }));
+
+  app.get<{ Params: { number: string } }>(
+    '/v1/seasons/:number',
+    { schema: seasonSchema },
+    ({ params }): FinishedSeason => {
+      const found = sequencer.finishedSeasons.find(({ number }) => number === Number(params.number));
+      if (found === undefined) {
+        throw new ApiError(404, 'NOT_FOUND', 'No result of such a season');
+      }
+      const { number, startedAt, endedAt, price, people, bots } = found;
+      return { number, startedAt, endedAt, price, people, bots };
+    },
+  );
 
   app.get<{ Querystring: { limit?: string; after?: string } }>(
     '/v1/orders',
@@ -275,7 +300,7 @@ export function registerRoutes(
     '/v1/orders',
     { schema: placeOrderSchema, onRequest: authenticate },
     async (request, reply) => {
-      const { clientOrderId, type, side, price, quantity } = request.body;
+      const { clientOrderId, type, side, price, quantity, season } = request.body;
       if ((type === 'market') !== (price === undefined)) {
         throw new ApiError(
           400,
@@ -284,6 +309,10 @@ export function registerRoutes(
             ? 'body must NOT have property price for a market order'
             : `body must have required property price for a ${type} order`,
         );
+      }
+      // Nothing can end the season between this check and the submission.
+      if (season !== undefined && season !== sequencer.season.number) {
+        throw seasonEnded();
       }
       const { outcome, replayed } = await sequencer.submit({
         type: 'placeOrder',

@@ -11,7 +11,7 @@ fields. The server is strict: it refuses unknown fields.
 ## Connecting
 
 ```text
-server  {"type":"hello","version":1,"heartbeatMs":15000}
+server  {"type":"hello","version":1,"heartbeatMs":15000,"time":...,"season":{"number":3,...}}
 client  {"type":"auth","token":"tf_..."}                       only for private data
 server  {"type":"authenticated","accountId":7}
 client  {"type":"subscribe","channel":"book"}
@@ -21,6 +21,11 @@ server  {"type":"update","channel":"book","previous":41,"sequence":42,"bids":[..
 
 `auth` must be the first message, or is left out for public data. The token never
 belongs in the URL: any query string is refused.
+
+`hello` also contains the time of the server and the current season with its number, its
+start and, if known, its end. When a season ends, the server closes every connection with
+code 1012. If the number in the next `hello` is different, the market has started again:
+discard all trades, orders, fills and candles from before.
 
 Refused upgrades are answered with the error format of the HTTP API:
 
@@ -71,7 +76,7 @@ new snapshot, and updates that arrive before it must be ignored.
 
 Counters start again when the server restarts, and the `account` counter also when
 nobody is subscribed. They are valid only within one connection. Trade IDs are
-permanent and can be used to continue after a reconnect.
+permanent, also across seasons, and can be used to continue after a reconnect.
 
 At least every `heartbeatMs` the server sends the current sequence of every
 subscription. A client whose own number differs has missed the last message:
@@ -102,7 +107,7 @@ authentication. It is closed after the other errors.
 | ---------: | --------------------------------------------- | ---------------------------- |
 |       1001 | The server is shutting down                   | Reconnect with backoff       |
 |       1009 | The message was too large                     | Fix the client               |
-|       1012 | The server is rebuilding its state            | Reconnect with backoff       |
+|       1012 | The server rebuilds its state, or a season began | Reconnect with backoff    |
 |       4000 | Invalid message                               | Fix the client               |
 |       4001 | Unknown token                                 | Do not retry with this token |
 |       4002 | The client read too slowly                    | Reconnect, subscribe to less |

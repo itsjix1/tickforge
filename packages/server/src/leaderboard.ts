@@ -1,8 +1,10 @@
 import {
   performanceOf,
   type AccountKind,
+  type FinalLeaderboard,
   type Leaderboard,
   type LeaderboardEntry,
+  type Season,
 } from '@tickforge/protocol';
 import type { ServerState } from './state.ts';
 
@@ -29,60 +31,73 @@ export function rank(contenders: readonly Contender[]): (Contender & Leaderboard
   });
 }
 
+interface Ranking {
+  readonly price: number | null;
+  readonly lists: Readonly<Record<AccountKind, readonly (Contender & LeaderboardEntry)[]>>;
+}
+
+/** Ranks all accounts that have traded, people and bots separately. */
+function rankAccounts(state: ServerState): Ranking {
+  const price = state.referencePrice;
+  const contenders: Record<AccountKind, Contender[]> = { person: [], bot: [] };
+  for (const { accountId, name, kind, opening } of state.tradedProfiles()) {
+    const account = state.exchange.account(accountId);
+    const result = account === null ? null : performanceOf(account, opening, price);
+    if (result !== null) {
+      contenders[kind].push({ accountId, name, returnBps: result.returnBps });
+    }
+  }
+  return { price, lists: { person: rank(contenders.person), bot: rank(contenders.bot) } };
+}
+
+const publicLists = ({ price, lists }: Ranking): FinalLeaderboard => ({
+  price,
+  people: lists.person.slice(0, LEADERBOARD_SIZE).map(publicEntry),
+  bots: lists.bot.slice(0, LEADERBOARD_SIZE).map(publicEntry),
+});
+
+/** What remains of a season. */
+export const finalLeaderboard = (state: ServerState): FinalLeaderboard =>
+  publicLists(rankAccounts(state));
+
 /**
- * Ranks people and bots separately. Looking at every account takes time that
- * commands need as well, so a ranking is reused for a moment.
+ * The current ranking. Looking at every account takes time that commands need as
+ * well, so a ranking is reused for a moment.
  */
 export class Leaderboards {
   readonly #maxAgeMs: number;
   #cached: {
     readonly state: ServerState;
     readonly createdAt: number;
-    readonly price: number | null;
-    readonly lists: Readonly<Record<AccountKind, readonly (Contender & LeaderboardEntry)[]>>;
+    readonly ranking: Ranking;
   } | null = null;
 
   constructor(maxAgeMs: number) {
     this.#maxAgeMs = maxAgeMs;
   }
 
-  view(state: ServerState, accountId: number | null): Leaderboard {
-    const { price, lists } = this.#current(state);
+  view(state: ServerState, season: Season, accountId: number | null): Leaderboard {
+    const ranking = this.#current(state);
     const kind = accountId === null ? null : (state.profile(accountId)?.kind ?? null);
     const own =
-      kind === null ? undefined : lists[kind].find((entry) => entry.accountId === accountId);
+      kind === null ? undefined : ranking.lists[kind].find((entry) => entry.accountId === accountId);
     return {
-      price,
-      people: lists.person.slice(0, LEADERBOARD_SIZE).map(publicEntry),
-      bots: lists.bot.slice(0, LEADERBOARD_SIZE).map(publicEntry),
+      season,
+      ...publicLists(ranking),
       you: own === undefined || kind === null ? null : { ...publicEntry(own), kind },
     };
   }
 
-  #current(state: ServerState) {
+  #current(state: ServerState): Ranking {
     const now = performance.now();
     if (
       this.#cached === null ||
       this.#cached.state !== state ||
       now - this.#cached.createdAt >= this.#maxAgeMs
     ) {
-      const price = state.referencePrice;
-      const contenders: Record<AccountKind, Contender[]> = { person: [], bot: [] };
-      for (const { accountId, name, kind, opening } of state.tradedProfiles()) {
-        const account = state.exchange.account(accountId);
-        const result = account === null ? null : performanceOf(account, opening, price);
-        if (result !== null) {
-          contenders[kind].push({ accountId, name, returnBps: result.returnBps });
-        }
-      }
-      this.#cached = {
-        state,
-        createdAt: now,
-        price,
-        lists: { person: rank(contenders.person), bot: rank(contenders.bot) },
-      };
+      this.#cached = { state, createdAt: now, ranking: rankAccounts(state) };
     }
-    return this.#cached;
+    return this.#cached.ranking;
   }
 }
 

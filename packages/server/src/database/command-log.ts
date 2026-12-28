@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { FinalLeaderboard } from '@tickforge/protocol';
 import type { FastifyBaseLogger } from 'fastify';
 import { Client } from 'pg';
 import {
@@ -8,12 +9,16 @@ import {
   LOG_VERSION,
   type LogEntry,
 } from '../log-format.ts';
+import type { SeasonRecord } from '../seasons.ts';
 import { migrate } from './migrations.ts';
 
 /** Identifies the writer lock. PostgreSQL scopes it to the current database. */
 const LOCK_KEY = 7_305_118_264;
 const LOCK_RETRY_MS = 100;
 const PAGE_SIZE = 5_000;
+/** Small enough that commands hardly wait for a deletion. */
+const DELETE_SIZE = 2_000;
+const DELETE_PAUSE_MS = 20;
 const CLOSE_TIMEOUT_MS = 2_000;
 
 export interface CommandLogOptions {
@@ -30,8 +35,18 @@ interface LogRow {
   readonly payload: unknown;
 }
 
+interface SeasonRow {
+  readonly number: number;
+  readonly started_at_ms: string;
+  readonly ended_at_ms: string;
+  readonly last_sequence: string;
+  readonly last_trade_id: string;
+  readonly leaderboard: FinalLeaderboard;
+}
+
 /**
- * The append-only command log.
+ * The append-only command log of the current season, and the results of the
+ * seasons before.
  *
  * A single connection holds the advisory lock and performs every write. If the
  * connection is lost, so is the lock, and no write can happen without it.
@@ -92,8 +107,81 @@ export class CommandLog {
    * Commits the entries in one transaction. When this resolves they are
    * durable. When it rejects they may or may not be.
    */
-  async append(entries: readonly LogEntry[]): Promise<void> {
+  append(entries: readonly LogEntry[]): Promise<void> {
     // A single statement is its own transaction and needs one round trip.
+    return this.#insert(entries);
+  }
+
+  /**
+   * Ends a season and begins the next one with the given entries, all in one
+   * transaction. Whoever reads the log finds either the old season or the new one.
+   * The old entries stay in the table, but count no more.
+   *
+   * When this rejects, the new season may or may not have begun.
+   */
+  async startSeason(finished: SeasonRecord, entries: readonly LogEntry[]): Promise<void> {
+    const { number, startedAt, endedAt, lastSequence, lastTradeId, price, people, bots } = finished;
+    const leaderboard: FinalLeaderboard = { price, people, bots };
+    await this.#client.query('BEGIN');
+    await this.#client.query('INSERT INTO finished_seasons VALUES ($1, $2, $3, $4, $5, $6)', [
+      number,
+      startedAt,
+      endedAt,
+      lastSequence,
+      lastTradeId,
+      JSON.stringify(leaderboard),
+    ]);
+    for (let start = 0; start < entries.length; start += PAGE_SIZE) {
+      await this.#insert(entries.slice(start, start + PAGE_SIZE));
+    }
+    // PostgreSQL answers with ROLLBACK, not with an error, if a statement had failed.
+    const { command } = await this.#client.query('COMMIT');
+    if (command !== 'COMMIT') {
+      throw new Error('The new season was rolled back');
+    }
+  }
+
+  /** The latest seasons that have ended, newest first. */
+  async finishedSeasons(limit: number): Promise<SeasonRecord[]> {
+    const { rows } = await this.#client.query<SeasonRow>(
+      'SELECT * FROM finished_seasons ORDER BY number DESC LIMIT $1',
+      [limit],
+    );
+    return rows.map((row) => ({
+      number: row.number,
+      startedAt: Number(row.started_at_ms),
+      endedAt: Number(row.ended_at_ms),
+      lastSequence: Number(row.last_sequence),
+      lastTradeId: Number(row.last_trade_id),
+      ...row.leaderboard,
+    }));
+  }
+
+  /**
+   * Deletes the entries of finished seasons in small steps. It can be interrupted
+   * at any time and started again. The database itself refuses to delete entries of
+   * the current season.
+   */
+  async deleteThrough(lastSequence: number): Promise<number> {
+    let total = 0;
+    while (!this.#closed) {
+      const { rowCount } = await this.#client.query({
+        name: 'delete',
+        text: `
+          DELETE FROM command_log WHERE sequence IN (
+            SELECT sequence FROM command_log WHERE sequence <= $1 ORDER BY sequence LIMIT $2)`,
+        values: [lastSequence, DELETE_SIZE],
+      });
+      total += rowCount ?? 0;
+      if ((rowCount ?? 0) < DELETE_SIZE) {
+        break;
+      }
+      await sleep(DELETE_PAUSE_MS);
+    }
+    return total;
+  }
+
+  async #insert(entries: readonly LogEntry[]): Promise<void> {
     const { rowCount } = await this.#client.query({
       name: 'append',
       text: `
@@ -111,9 +199,9 @@ export class CommandLog {
     }
   }
 
-  /** Reads the whole log in order. */
-  async *read(): AsyncGenerator<LogEntry, void> {
-    let last = 0;
+  /** Reads the log after the given sequence in order. */
+  async *read(after: number): AsyncGenerator<LogEntry, void> {
+    let last = after;
     for (;;) {
       const { rows } = await this.#client.query<LogRow>({
         name: 'read',

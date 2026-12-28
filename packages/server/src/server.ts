@@ -34,7 +34,15 @@ export async function startServer(config: Config, hooks: ServerHooks): Promise<R
     app.server,
     config.stream,
     limits,
-    (token) => sequencer?.state.findAccountId(hashToken(token)) ?? null,
+    {
+      findAccountId: (token) => sequencer?.state.findAccountId(hashToken(token)) ?? null,
+      season: () => {
+        if (sequencer === null) {
+          throw new Error('Connections are accepted only when there is a state');
+        }
+        return sequencer.season;
+      },
+    },
   );
   const { feed } = stream;
   const { onApplied } = hooks;

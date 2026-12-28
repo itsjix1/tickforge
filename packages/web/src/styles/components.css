@@ -20,6 +20,39 @@
   font-size: 13px;
 }
 
+/* The two parts stay whole when the line wraps. */
+.season {
+  display: inline-flex;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.season > span {
+  white-space: nowrap;
+}
+
+.season > :first-child {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.season-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.season-choice select {
+  min-height: 38px;
+  padding: 4px 12px;
+  border: 1px solid var(--control);
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+}
+
 .banner {
   padding: 10px 16px;
   border: 1px solid var(--control);

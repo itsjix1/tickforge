@@ -6,11 +6,13 @@ import type {
   Candle,
   CandleInterval,
   ErrorBody,
+  FinishedSeason,
   Leaderboard,
   NewAccount,
   OpenOrder,
   OrderRequest,
   OrderResult,
+  Seasons,
   Trade,
 } from '@tickforge/protocol';
 
@@ -79,6 +81,15 @@ export class HttpClient {
   /** With a token, the answer includes the own rank. */
   leaderboard(): Promise<Leaderboard> {
     return this.#request('GET', '/v1/leaderboard');
+  }
+
+  seasons(): Promise<Seasons> {
+    return this.#request('GET', '/v1/seasons');
+  }
+
+  /** Final leaderboard of one of the latest finished seasons. */
+  finishedSeason(number: number): Promise<FinishedSeason> {
+    return this.#request('GET', `/v1/seasons/${number}`);
   }
 
   /**

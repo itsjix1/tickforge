@@ -184,7 +184,7 @@ export class Bots {
     }
   }
 
-  #view(): MarketView {
+  #view(): MarketView & { readonly season: number | null } {
     const { meanPrice, seed } = this.#config;
     // Continues near the last price, so that a restart causes no jump.
     this.#fairPrice ??= new FairPrice(
@@ -193,6 +193,7 @@ export class Bots {
       Math.min(meanPrice * 1.1, Math.max(meanPrice * 0.9, this.#prices.at(-1) ?? meanPrice)),
     );
     return {
+      season: this.#stream.seasonNumber,
       fairPrice: this.#fairPrice.value,
       book: this.#stream.isSynchronized('book') ? this.#stream.book : { bids: [], asks: [] },
       prices: this.#prices,

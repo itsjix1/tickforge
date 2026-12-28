@@ -18,7 +18,11 @@ function Preview() {
   const text = useText().welcome;
   const [session] = useState(
     () =>
-      new MarketSession(location.origin, null, { onUnauthorized: ignore, onMakerFills: ignore }),
+      new MarketSession(location.origin, null, {
+        onUnauthorized: ignore,
+        onMakerFills: ignore,
+        onNewSeason: ignore,
+      }),
   );
   const book = useSlice(session.book);
   const price = useSlice(session.lastPrice);

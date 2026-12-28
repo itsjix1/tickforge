@@ -42,6 +42,7 @@
 .banner,
 .notice,
 .field-box,
+.season-choice select,
 .form-result {
   --own: var(--radius-control);
 }
@@ -67,6 +68,7 @@
 .banner,
 .notice,
 .field-box,
+.season-choice select,
 .form-result,
 .row,
 .chart-canvas,

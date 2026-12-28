@@ -175,12 +175,13 @@ describe('migrations', () => {
     await (await startTestServer(databaseUrl)).close();
     expect(await query(databaseUrl, 'SELECT version, name FROM schema_migrations')).toEqual([
       { version: 1, name: '0001_command_log.sql' },
+      { version: 2, name: '0002_seasons.sql' },
     ]);
   });
 
   it.each([
-    [`UPDATE schema_migrations SET checksum = 'x'`, 'was changed'],
-    [`INSERT INTO schema_migrations VALUES (2, 'future', 'x')`, 'newer than this server'],
+    [`UPDATE schema_migrations SET checksum = 'x' WHERE version = 1`, 'was changed'],
+    [`INSERT INTO schema_migrations VALUES (3, 'future', 'x')`, 'newer than this server'],
   ])('stop startup after %s', async (statement, message) => {
     const databaseUrl = await createDatabase();
     await (await startTestServer(databaseUrl)).close();

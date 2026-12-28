@@ -1,9 +1,8 @@
-import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
+import { expectAccessible } from './support/accessibility.ts';
 import { expect, joinMarket, test, type Market } from './support/market.ts';
 
 const SCREENS = ['trade', 'portfolio', 'leaderboard', 'help'];
-const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
 /** A market with a book, a trade, and a bot, so that every screen has contents. */
 async function fillMarket(market: Market): Promise<void> {
@@ -21,12 +20,6 @@ async function show(page: Page, screen: string): Promise<void> {
   await page.locator(`.nav a[href="#/${screen}"]`).click();
   await expect(page.locator('.nav a[aria-current=page]')).toHaveAttribute('href', `#/${screen}`);
   await expect(page.locator('.spinner')).toHaveCount(0);
-}
-
-async function expectAccessible(page: Page, what: string): Promise<void> {
-  const { violations } = await new AxeBuilder({ page }).withTags(WCAG).analyze();
-  const found = violations.map(({ id, nodes }) => `${id}: ${nodes.map((n) => n.html).join('\n')}`);
-  expect(found, what).toEqual([]);
 }
 
 /** Sizes in pixels of all visible texts below the minimum of 12. */
