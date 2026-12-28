@@ -832,6 +832,10 @@
   text-align: end;
 }
 
+.ranking bdi {
+  white-space: nowrap;
+}
+
 .ranking-own {
   background: var(--raised);
   font-weight: 600;
@@ -1123,6 +1127,14 @@
 
   .value-card {
     padding: 20px;
+  }
+
+  .ranking-card {
+    padding: 14px 10px;
+  }
+
+  .ranking :is(th, td):first-child {
+    width: 46px;
   }
 
   .now-card .best-prices {
