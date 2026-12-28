@@ -188,6 +188,127 @@ test('fits a window that is 360 pixels wide', async ({ page, market }) => {
   }
 });
 
+/** The sum of all movements that the page made by itself. */
+const layoutShift = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        let total = 0;
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            total += (entry as PerformanceEntry & { value: number }).value;
+          }
+        }).observe({ type: 'layout-shift', buffered: true });
+        setTimeout(() => {
+          resolve(total);
+        }, 500);
+      }),
+  );
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const) {
+  test(`does not jump while it loads in Arabic at ${width} pixels`, async ({ browser, market }) => {
+    await fillMarket(market);
+    const context = await browser.newContext({ locale: 'ar', viewport: { width, height } });
+    const page = await context.newPage();
+    await page.goto(market.url);
+    await expect(page.locator('.preview')).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+    // Up to 0.1 counts as good.
+    expect(await layoutShift(page)).toBeLessThan(0.1);
+    await context.close();
+  });
+}
+
+test('shows what is selected in high contrast themes', async ({ page, market }) => {
+  await fillMarket(market);
+  await joinMarket(page, market.url);
+  await page.emulateMedia({ forcedColors: 'active' });
+  const background = (selector: string) =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((element) => getComputedStyle(element).backgroundColor);
+  for (const [selected, other] of [
+    ['.segment-buy span', '.segment-sell span'],
+    ['.tabs [aria-selected=true]', '.tabs [aria-selected=false]'],
+    ['.nav-link[aria-current=page]', '.nav-link:not([aria-current])'],
+  ] as const) {
+    expect(await background(selected), selected).not.toBe(await background(other));
+  }
+});
+
+test('names the screens where nothing can hover', async ({ browser, market }) => {
+  const context = await browser.newContext({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 900, height: 1100 },
+  });
+  const page = await context.newPage();
+  await joinMarket(page, market.url);
+  for (const label of await page.locator('.nav-label').all()) {
+    await expect(label).toHaveCSS('opacity', '1');
+    const [text, rail] = [await label.boundingBox(), await page.locator('.nav').boundingBox()];
+    expect(text?.x).toBeGreaterThanOrEqual(rail?.x ?? 0);
+    expect((text?.x ?? 0) + (text?.width ?? 0)).toBeLessThanOrEqual(rail?.width ?? 0);
+  }
+  await context.close();
+});
+
+test('keeps long quantities away from the cancel button', async ({ page, market }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await joinMarket(page, market.url);
+  await page.getByLabel('Price', { exact: true }).fill('0.01');
+  await page.getByLabel('Quantity').fill('98765432');
+  await page.getByRole('button', { name: 'Place buy order' }).click();
+  for (const language of ['العربية', 'English']) {
+    await page.locator('.trade-panels > .tabs button').last().click();
+    const text = await page.locator('.order-filled').boundingBox();
+    const button = await page.locator('.order-row .small-button').boundingBox();
+    if (text === null || button === null) {
+      throw new Error('The order is not shown');
+    }
+    const [left, right] = text.x < button.x ? [text, button] : [button, text];
+    expect(right.x - (left.x + left.width)).toBeGreaterThanOrEqual(8);
+    await page.getByRole('button', { name: language }).click();
+  }
+});
+
+test('keeps large numbers in the order book apart', async ({ page, market }) => {
+  const trader = await market.openTrader();
+  await trader.limit('buy', 1, 98_765_432);
+  await trader.limit('buy', 2, 300_000);
+  await joinMarket(page, market.url);
+  const gap = await page
+    .locator('.book-row')
+    .last()
+    .evaluate((row) => {
+      const [quantity, total] = [...row.querySelectorAll('.num')]
+        .slice(-2)
+        .map((number) => number.getBoundingClientRect());
+      return (total?.left ?? 0) - (quantity?.right ?? 0);
+    });
+  expect(gap).toBeGreaterThanOrEqual(5);
+});
+
+test('keeps the trademark sign behind the name in Arabic', async ({ page, market }) => {
+  await joinMarket(page, market.url);
+  await page.getByRole('button', { name: 'العربية' }).click();
+  const [name, sign] = await page.locator('.chart-notes a').evaluate((link) => {
+    const node = link.firstChild as Text;
+    return ['Charts', '\u2122'].map((part) => {
+      const range = document.createRange();
+      const start = node.data.indexOf(part);
+      range.setStart(node, start);
+      range.setEnd(node, start + part.length);
+      return range.getBoundingClientRect().left;
+    });
+  });
+  expect(sign).toBeGreaterThan(name ?? Infinity);
+});
+
 for (const [name, width] of [
   ['desktop', 1440],
   ['mobile', 360],

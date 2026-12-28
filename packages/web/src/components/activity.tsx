@@ -50,7 +50,7 @@ const OrderRow = memo(function OrderRow({
         <Num>{formatTicks(price)}</Num>
       </span>
       <span role="cell">
-        <Num>
+        <Num className="order-filled">
           {formatQuantity(quantity - remainingQuantity)}
           <span className="muted"> / {formatQuantity(quantity)}</span>
         </Num>

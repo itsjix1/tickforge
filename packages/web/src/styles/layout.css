@@ -121,6 +121,32 @@
   }
 }
 
+/* Without a pointer that can hover, the names must always be visible. */
+@media (min-width: 720px) and (hover: none) {
+  .shell {
+    grid-template-columns: 80px minmax(0, 1fr);
+  }
+
+  .nav-link {
+    width: 76px;
+    height: 52px;
+    align-content: center;
+    gap: 2px;
+    text-decoration: none;
+  }
+
+  .nav-label {
+    position: static;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: 12px;
+    line-height: 1.3;
+    opacity: 1;
+  }
+}
+
 /* Trading screen */
 
 .trade {

@@ -1,4 +1,4 @@
-import { createContext, use, useEffect, useState, type ReactNode } from 'react';
+import { createContext, use, useLayoutEffect, useState, type ReactNode } from 'react';
 import { loadLanguage, saveLanguage } from '../lib/storage.ts';
 import { ar } from './ar.ts';
 import { en, type Messages } from './en.ts';
@@ -21,12 +21,12 @@ function initialLanguage(): Language {
   return navigator.language.toLowerCase().startsWith('ar') ? 'ar' : 'en';
 }
 
-/** Also sets the language and direction of the document. */
+/** Also sets the language and direction of the document, before anything is painted. */
 export function LanguageProvider({ children }: { readonly children: ReactNode }) {
   const [language, setLanguage] = useState(initialLanguage);
   const text = language === 'ar' ? ar : en;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.lang = language;
     document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
     document.title = text.title;

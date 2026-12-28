@@ -38,6 +38,7 @@
   max-width: 62ch;
   color: var(--muted);
   font-size: 16px;
+  text-wrap: pretty;
 }
 
 .note,
@@ -55,21 +56,30 @@
   padding: 8px 20px;
   border: 0;
   border-radius: 999px;
+  background: var(--fill);
   color: var(--on-fill);
   font-size: 15px;
   font-weight: 650;
 }
 
+.button:hover {
+  background: color-mix(in oklab, var(--fill), white 22%);
+}
+
+.button:active {
+  background: color-mix(in oklab, var(--fill), black 12%);
+}
+
 .button-accent {
-  background: var(--accent);
+  --fill: var(--accent);
 }
 
 .button-buy {
-  background: var(--buy);
+  --fill: var(--buy);
 }
 
 .button-sell {
-  background: var(--sell);
+  --fill: var(--sell);
 }
 
 .button:disabled,
@@ -382,7 +392,8 @@
 .row {
   position: relative;
   display: grid;
-  grid-template-columns: 1.15fr 0.9fr 1fr;
+  grid-template-columns: minmax(0, 0.85fr) repeat(2, minmax(0, 1fr));
+  column-gap: 6px;
   align-items: center;
   min-height: 24px;
   padding-inline: 6px;
@@ -522,13 +533,19 @@
 
 .order-row,
 .fill-row {
-  grid-template-columns: 0.9fr 1fr 1fr 1fr 0.9fr;
+  grid-template-columns: minmax(0, 0.8fr) repeat(3, minmax(0, 1fr)) 76px;
+  column-gap: 10px;
   min-height: 36px;
 }
 
 .order-row.row-head,
 .fill-row.row-head {
   min-height: 24px;
+}
+
+/* A long quantity takes a second line instead of running under the button. */
+.order-filled {
+  white-space: normal;
 }
 
 /* Order form */
@@ -1004,9 +1021,11 @@
 }
 
 @media (max-width: 899px) {
+  /* Starts at the top, so that the text stays put when the preview arrives. */
   .welcome-main {
     flex-direction: column;
     align-items: stretch;
+    margin-block: 0;
   }
 
   .preview {
@@ -1097,7 +1116,7 @@
 
   .order-row,
   .fill-row {
-    grid-template-columns: 0.9fr 0.9fr 1fr 0.9fr;
+    grid-template-columns: minmax(0, 0.8fr) repeat(2, minmax(0, 1fr)) 76px;
     min-height: 44px;
   }
 
@@ -1149,5 +1168,34 @@
 
   .welcome .button {
     width: 100%;
+  }
+}
+
+/* High contrast themes remove backgrounds, which show here what is selected. */
+
+@media (forced-colors: active) {
+  .segment input:checked + span,
+  .tabs button[aria-selected='true'],
+  .nav-link[aria-current='page'],
+  .small-button-primary,
+  .tag-own {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .button {
+    border: 1px solid ButtonText;
+  }
+
+  .segmented,
+  .tabs {
+    outline: 1px solid CanvasText;
+  }
+
+  .status-live .status-dot,
+  .balance-available {
+    forced-color-adjust: none;
+    background: CanvasText;
   }
 }

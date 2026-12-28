@@ -83,7 +83,7 @@ export const ar: Messages = {
     keys: 'رسم بياني بالشموع. استخدم السهمين الأيمن والأيسر للتنقل، وزرّي الجمع والطرح للتكبير والتصغير، وزر End للعودة إلى أحدث شمعة.',
     rising: 'المفرغة: ارتفع السعر',
     falling: 'الممتلئة: انخفض السعر',
-    attribution: 'الرسوم البيانية من TradingView Lightweight Charts™',
+    attribution: 'الرسوم البيانية من TradingView Lightweight Charts™\u200e',
   },
 
   book: {
