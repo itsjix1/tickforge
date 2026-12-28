@@ -1,0 +1,153 @@
+import AxeBuilder from '@axe-core/playwright';
+import type { Page } from '@playwright/test';
+import { expect, joinMarket, test, type Market } from './support/market.ts';
+
+const SCREENS = ['trade', 'portfolio', 'leaderboard', 'help'];
+const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+
+/** A market with a book, a trade, and a bot, so that every screen has contents. */
+async function fillMarket(market: Market): Promise<void> {
+  const [bot, person] = [await market.openTrader(), await market.openTrader()];
+  await market.request('POST', '/v1/account/bot', bot.token);
+  for (let level = 1; level <= 12; level += 1) {
+    await bot.limit('sell', 10_000 + level * 10, 10 * level);
+    await bot.limit('buy', 10_000 - level * 10, 10 * level);
+  }
+  await person.limit('buy', 10_010, 5);
+  await person.limit('sell', 9_990, 5);
+}
+
+async function show(page: Page, screen: string): Promise<void> {
+  await page.locator(`.nav a[href="#/${screen}"]`).click();
+  await expect(page.locator('.nav a[aria-current=page]')).toHaveAttribute('href', `#/${screen}`);
+  await expect(page.locator('.spinner')).toHaveCount(0);
+}
+
+async function expectAccessible(page: Page, what: string): Promise<void> {
+  const { violations } = await new AxeBuilder({ page }).withTags(WCAG).analyze();
+  const found = violations.map(({ id, nodes }) => `${id}: ${nodes.map((n) => n.html).join('\n')}`);
+  expect(found, what).toEqual([]);
+}
+
+/** Sizes in pixels of all visible texts below the minimum of 12. */
+const findSmallTexts = (page: Page) =>
+  page.evaluate(() => {
+    const small: string[] = [];
+    for (const element of document.querySelectorAll<HTMLElement>('body *')) {
+      const hasText = [...element.childNodes].some(
+        (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim() !== '',
+      );
+      if (hasText && parseFloat(getComputedStyle(element).fontSize) < 12) {
+        small.push(element.outerHTML);
+      }
+    }
+    return small;
+  });
+
+test('switches to Arabic and back', async ({ page, market }) => {
+  await fillMarket(market);
+  await joinMarket(page, market.url);
+  await page.getByRole('button', { name: 'العربية' }).click();
+
+  const html = page.locator('html');
+  await expect(html).toHaveAttribute('dir', 'rtl');
+  await expect(html).toHaveAttribute('lang', 'ar');
+  await expect(page.getByRole('heading', { name: 'أمر جديد' })).toBeVisible();
+  const [nav, content] = [page.locator('.nav'), page.locator('main')];
+  expect((await nav.boundingBox())?.x).toBeGreaterThan((await content.boundingBox())?.x ?? 0);
+  for (const selector of ['.chart-canvas', '.last-price .num', '.book-price .num']) {
+    await expect(page.locator(selector).first()).toHaveCSS('direction', 'ltr');
+  }
+  await expect(page.getByLabel('السعر', { exact: true })).toHaveCSS('direction', 'ltr');
+
+  await page.reload();
+  await expect(html).toHaveAttribute('dir', 'rtl');
+  await page.getByRole('button', { name: 'English' }).click();
+  await expect(html).toHaveAttribute('dir', 'ltr');
+  await expect(page.getByRole('heading', { name: 'Place an order' })).toBeVisible();
+});
+
+test('uses digits of equal width for prices', async ({ page, market }) => {
+  await joinMarket(page, market.url);
+  const widths = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const sample = document.createElement('span');
+    sample.className = 'num';
+    document.body.append(sample);
+    const result = Array.from({ length: 10 }, (_, digit) => {
+      sample.textContent = String(digit).repeat(20);
+      return Math.round(sample.getBoundingClientRect().width);
+    });
+    sample.remove();
+    return result;
+  });
+  expect(new Set(widths).size).toBe(1);
+});
+
+test('fits a window that is 360 pixels wide', async ({ page, market }) => {
+  await fillMarket(market);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await joinMarket(page, market.url);
+  const nav = await page.locator('.nav').boundingBox();
+  expect((nav?.y ?? 0) + (nav?.height ?? 0)).toBe(740);
+
+  await page.getByRole('tab', { name: 'Book' }).click();
+  await page.getByRole('button', { name: 'Use price 100.20' }).click();
+  await expect(page.getByRole('tab', { name: 'Order', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByLabel('Price', { exact: true })).toHaveValue('100.20');
+  await page.getByLabel('Quantity').fill('5');
+  await page.getByRole('button', { name: 'Place buy order' }).click();
+  await expect(page.getByText('Bought 5 at 100.10')).toBeVisible();
+
+  for (const language of ['العربية', 'English']) {
+    await page.getByRole('button', { name: language }).click();
+    for (const screen of SCREENS) {
+      await show(page, screen);
+      const tabs = screen === 'trade' ? await page.locator('.trade-panels > .tabs button').all() : [];
+      for (const tab of [null, ...tabs]) {
+        await tab?.click();
+        const width = await page.evaluate(() => document.documentElement.scrollWidth);
+        expect(width, `${screen} after ${language}`).toBe(360);
+      }
+    }
+  }
+});
+
+for (const [name, width] of [
+  ['desktop', 1440],
+  ['mobile', 360],
+] as const) {
+  test(`is accessible in both languages (${name})`, async ({ page, market }) => {
+    await fillMarket(market);
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(market.url);
+    await expect(page.locator('.preview')).toBeVisible();
+    await expectAccessible(page, 'welcome');
+    await page.getByRole('button', { name: 'Start with a demo account' }).click();
+    await expect(page.locator('.spinner')).toHaveCount(0);
+    await expectAccessible(page, 'tour');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Place buy order' }).click();
+    await expect(page.getByText('Enter a quantity.')).toBeVisible();
+
+    for (const language of ['en', 'ar']) {
+      for (const screen of SCREENS) {
+        await show(page, screen);
+        await expectAccessible(page, `${screen} (${language})`);
+        expect(await findSmallTexts(page)).toEqual([]);
+      }
+      if (width === 360) {
+        await show(page, 'trade');
+        for (const tab of await page.locator('.trade-panels > .tabs button').all()) {
+          await tab.click();
+          await expectAccessible(page, `panel (${language})`);
+        }
+      }
+      await page.getByRole('button', { name: /العربية|English/ }).click();
+    }
+  });
+}

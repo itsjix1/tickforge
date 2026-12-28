@@ -11,7 +11,9 @@
     "build": "vite build",
     "dev": "vite",
     "typecheck": "tsc -p src && tsc -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "vite build --logLevel warn && playwright test --project=tests",
+    "screenshots": "vite build --logLevel warn && playwright test --project=screenshots"
   },
   "dependencies": {
     "@fontsource-variable/hanken-grotesk": "^6.0.1",
@@ -24,9 +26,11 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.1",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "pg": "^8.23.1",
     "vite": "^8.4.6"
   }
 }

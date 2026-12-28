@@ -20,8 +20,10 @@
     "lint": "eslint .",
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm run test --workspaces --if-present",
+    "test:e2e": "npm run test:e2e -w @tickforge/web",
     "build": "npm run build --workspaces --if-present",
     "dev": "npm run dev -w @tickforge/server",
+    "dev:web": "npm run dev -w @tickforge/web",
     "demo": "npm run demo -w @tickforge/server",
     "bots": "npm run dev -w @tickforge/bots",
     "watch:market": "npm run watch:market -w @tickforge/client --",
@@ -29,7 +31,7 @@
     "bench": "npm run bench -w @tickforge/engine",
     "bench:server": "npm run bench -w @tickforge/server",
     "bench:stream": "npm run bench:stream -w @tickforge/server",
-    "check": "npm run lint && npm run typecheck && npm run test"
+    "check": "npm run lint && npm run typecheck && npm run test && npm run test:e2e"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
