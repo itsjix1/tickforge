@@ -4,8 +4,8 @@ A simulated exchange for one cash/asset pair. Fake money only.
 
 Tickforge consists of a deterministic matching engine, an exchange core that adds
 accounts and settlement, and a server that makes both durable with PostgreSQL and
-publishes live market data over WebSocket. Trading bots bring the market to life.
-There is no graphical user interface yet.
+publishes live market data over WebSocket. Trading bots bring the market to life,
+and a web interface in English and Arabic shows how prices form.
 
 | Package                                  | Purpose                                                       |
 | ---------------------------------------- | ------------------------------------------------------------- |
@@ -15,6 +15,7 @@ There is no graphical user interface yet.
 | [`@tickforge/server`](packages/server)     | HTTP API, WebSocket stream, command log and recovery.         |
 | [`@tickforge/client`](packages/client)     | Typed client for browsers and Node.js.                        |
 | [`@tickforge/bots`](packages/bots)         | Trading bots that use only the public API.                    |
+| [`@tickforge/web`](packages/web)           | Web interface, built with React and Lightweight Charts.       |
 
 ## Getting started
 
@@ -25,11 +26,12 @@ directory.
 
 ```sh
 npm install
-npm run demo           # local PostgreSQL, the server and the bots
-npm run watch:market   # in a second terminal: live order book and trades
+npm run demo           # builds the web interface, then runs PostgreSQL, the server and the bots
 ```
 
-The bots trade only while somebody is watching. Ctrl+C stops everything: the bots
+Then open the printed address, by default <http://127.0.0.1:3000>. The bots trade
+only while somebody is watching, so a new market is empty for the first seconds.
+`npm run watch:market` shows the same market in a terminal. Ctrl+C stops everything: the bots
 cancel their orders first, then the server and the database stop. The market is
 kept in `.data/demo` and continues with the next start. In `cmd.exe`, npm may then
 ask `Terminate batch job (Y/N)?`; both answers are fine.
@@ -37,7 +39,9 @@ ask `Terminate batch job (Y/N)?`; both answers are fine.
 ```sh
 npm run dev            # local PostgreSQL and the server, without bots
 npm run bots           # the bots alone, against a running server
-npm run check          # lint, type-check and all tests
+npm run dev:web        # the web interface with hot reload, against a running server
+npm run check          # lint, type-check and all tests, including those in a browser
+npm run test:e2e       # only the browser tests, with the installed Microsoft Edge
 npm run bench          # matching engine benchmark
 npm run bench:server   # end-to-end HTTP benchmark, about 90 seconds
 npm run bench:stream   # delay of the stream, about one minute
@@ -52,6 +56,7 @@ DATABASE_URL=postgresql://user:password@host/database npm start
 
 In PowerShell, set the variable first: `$env:DATABASE_URL = 'postgresql://...'`.
 
+The build includes the web interface, which the server then delivers at `/`.
 The server creates its tables on first start. It needs a direct connection: a
 pooler in transaction mode does not support the session lock described below.
 
@@ -68,6 +73,7 @@ pooler in transaction mode does not support the session lock described below.
 | `LOCK_TIMEOUT_MS`     |     `10000` | Time to wait for another instance to stop                |
 | `DEMO_CASH`           |   `1000000` | Opening cash of a demo account                           |
 | `DEMO_ASSET`          |     `10000` | Opening asset balance of a demo account                  |
+| `WEB_ROOT`            | `packages/web/dist` | Built web interface. Without a build there is only the API. |
 | `STREAM_BOOK_INTERVAL_MS` |   `100` | Shortest time between two updates of book and candles    |
 | `STREAM_HEARTBEAT_MS` |     `15000` | Time between heartbeats                                  |
 | `STREAM_MAX_CONNECTIONS` |   `1000` | WebSocket connections at the same time                   |
@@ -195,6 +201,35 @@ The stream client keeps a sorted local book. After a gap it asks for a new
 snapshot, and after a lost or silent connection it reconnects with exponential
 backoff and jitter. Trades and fills are reported once, also across connections.
 If more trades were missed than a snapshot holds, it says how many.
+
+## Web interface
+
+The server delivers the built files from its own origin, so the page needs no
+cross-origin access. All money is fake and all prices are simulated, and the page
+says so on every screen.
+
+- **Trading:** candlestick chart, order book with depth, recent trades, order form,
+  open orders and own fills. Choosing a price in the book fills the form.
+- **Portfolio, leaderboard and help,** with a short tour for beginners.
+- **Unknown outcomes.** An order without an answer is sent again with the same
+  `clientOrderId` until its result is known, also after a reload of the page.
+- **Exact amounts.** Prices are ticks of 0.01, so 10,080 is shown as 100.80. Amounts
+  are formatted and added up as integers.
+- **Few updates.** Stream messages are collected and shown once per animation frame,
+  and only the parts that show the changed data render again.
+- **Viewers.** The page counts as a viewer only while its tab is visible.
+- **Languages.** Arabic has a mirrored layout. The chart, numbers and prices stay
+  left-to-right.
+- **Security.** The Content-Security-Policy allows only files and connections of the
+  same origin, and neither inline scripts nor inline style sheets. The account's
+  token is kept in the browser's local storage.
+
+The interface targets WCAG 2.2 AA. It works with the keyboard alone, respects reduced
+motion and fits windows from 360 pixels.
+
+Charts are drawn by [TradingView Lightweight Charts™](https://www.tradingview.com/)
+(Apache License 2.0). The fonts are Hanken Grotesk and IBM Plex Sans Arabic (SIL Open
+Font License 1.1). The build contains the license texts in `licenses.txt`.
 
 ## Bots
 
@@ -337,6 +372,10 @@ rest are worst case.
   messages lost, after disconnects and after a server restart.
 - **Bots:** tests against a real server check the balances, the rate cap, pausing
   and resuming, restarts, and cleaning up after a crash.
+- **Web interface:** unit tests cover formatting, the order form, profit and retries.
+  Playwright drives the built page in Microsoft Edge against a real server: trading
+  alone and between two people, lost answers, a crash of the server, an unknown token,
+  both languages, a 360 pixel window, and automated accessibility checks.
 
 ## Benchmarks
 
@@ -441,6 +480,16 @@ packages/
     dev/          local PostgreSQL, demo and process helpers
     bench/        HTTP load, recovery and stream measurements
     tests/        unit, integration, crash
+  web/
+    src/
+      market/       live data, candles and order submission, without React
+      lib/          formatting, order form rules, storage
+      components/   chart, order book, order form and other parts
+      screens/      welcome, trade, portfolio, leaderboard, help
+      i18n/         English and Arabic texts
+      styles/       colors, layout, fonts
+    tests/        unit
+    e2e/          browser tests and screenshots
 ```
 
 ## Limitations
@@ -453,9 +502,16 @@ packages/
 - **Publishing shares a thread with the sequencer.** Hundreds of clients on a busy
   market delay orders, as the benchmark shows.
 - **The log grows while somebody watches the demo.** With default settings the bots
-  send roughly ten commands per second. A forgotten `watch:market` keeps them busy.
+  send roughly ten commands per second. A forgotten browser tab or `watch:market` keeps them busy.
 - **Viewers are counted by what clients say.** The count is a convenience for the
   bots and not protected against false information.
+- **Bots label themselves.** A program that does not is ranked among people.
+- **Returns can be influenced.** They use the last trade price, which anyone can move
+  in a quiet market, for example by trading with themselves.
+- **An account lives in one browser.** Its token cannot be recovered or moved to another
+  device from the interface.
+- **Older servers cannot read newer logs.** Once a log contains a bot label, versions
+  without that command refuse it. Logs from before remain readable.
 - **Candles reach back at most 10,000 periods** per interval, about a week for `1m`.
 - **No CORS headers.** Allowed web pages can use the stream, but not yet the HTTP API
   from another origin.
