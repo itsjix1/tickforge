@@ -13,13 +13,14 @@
     "packages/protocol",
     "packages/client",
     "packages/bots",
-    "packages/server"
+    "packages/server",
+    "packages/web"
   ],
   "scripts": {
     "lint": "eslint .",
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm run test --workspaces --if-present",
-    "build": "npm run build --workspaces",
+    "build": "npm run build --workspaces --if-present",
     "dev": "npm run dev -w @tickforge/server",
     "demo": "npm run demo -w @tickforge/server",
     "bots": "npm run dev -w @tickforge/bots",
@@ -34,6 +35,7 @@
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.12",
     "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "fast-check": "^5.0.1",
     "typescript": "~6.0",
     "typescript-eslint": "^8.77.0",

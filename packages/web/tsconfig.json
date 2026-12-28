@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "customConditions": ["@tickforge/source"],
+    "types": ["node", "vite/client"]
+  },
+  "include": ["tests", "e2e", "*.config.ts"]
+}
