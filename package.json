@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "description": "Simulated exchange. Fake money only.",
+  "license": "MIT",
+  "author": "Jix (itsjix1) <jixcontact1@gmail.com>",
   "type": "module",
   "engines": {
     "node": ">=22.18 <27"

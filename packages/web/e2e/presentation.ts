@@ -98,6 +98,10 @@ test('pictures', async ({ browser, market }) => {
     // The notices of the orders would cover the page.
     await page.waitForTimeout(9_000);
     trade = await page.screenshot();
+    await mobile.evaluate(() => {
+      scrollTo(0, 0);
+    });
+    await mobile.waitForTimeout(500);
     await saveAsWebp(browser, trade, 'trade.webp');
     await saveAsWebp(browser, await mobile.screenshot(), 'mobile-arabic.webp');
     await page.locator('.nav a[href="#/leaderboard"]').click();
