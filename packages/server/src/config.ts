@@ -57,9 +57,7 @@ export function loadConfig(env: Environment): Config {
   if (address.header !== null && address.trustedProxies.rules.length > 0) {
     throw new Error('Set either CLIENT_IP_HEADER or TRUSTED_PROXIES, not both');
   }
-  // Render sets the other one by itself. A domain of one's own needs the first.
-  const { PUBLIC_URL = '', RENDER_EXTERNAL_URL = '' } = env;
-  const publicUrl = parsePublicUrl(PUBLIC_URL === '' ? RENDER_EXTERNAL_URL : PUBLIC_URL);
+  const publicUrl = parsePublicUrl(env.PUBLIC_URL ?? '');
   const allowedOrigins = parseOrigins(env.STREAM_ALLOWED_ORIGINS ?? '');
   return {
     publicUrl,

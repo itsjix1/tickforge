@@ -1,9 +1,10 @@
-# Deployment on Render and Neon
+# Deployment on Railway and Neon
 
-One free web service on [Render](https://render.com/docs/free) runs the server, the web
-interface and the bots. A free [Neon](https://neon.com/docs/introduction/plans) project
-holds the database. [`render.yaml`](../render.yaml) contains all settings except two
-secrets. The statements about both services are from their documentation in December 2026.
+The [live demo](https://tickforge-production.up.railway.app) is one service on
+[Railway](https://docs.railway.com/) in Amsterdam, which runs the server, the web interface
+and the bots. A free [Neon](https://neon.com/docs/introduction/plans) project in Frankfurt
+holds the database. The statements about both services are from their documentation on
+December 30, 2026.
 
 ## Steps
 
@@ -12,8 +13,8 @@ secrets. The statements about both services are from their documentation in Dece
 2. **Database.** Create a Neon project in the region *AWS Europe (Frankfurt)*. Open
    *Connect*, switch **Connection pooling off** and copy the connection string. The host
    name must not contain `-pooler`; the server refuses to start with one that does.
-   Then edit the compute of the project and set its largest size to **0.25 CU**. The free
-   plan can scale up to 2 CU, which would use the monthly hours up to eight times as fast.
+   Then edit the compute of the project and set its largest size to **0.25 CU**. A larger
+   compute uses up the monthly hours faster.
 3. **Secret of the bots.** Create it on your computer, and keep a copy in a password
    manager:
 
@@ -21,98 +22,143 @@ secrets. The statements about both services are from their documentation in Dece
    node -p "crypto.randomBytes(32).toString('base64url')"
    ```
 
-4. **Service.** In the Render Dashboard choose *New > Blueprint*, select the repository and
-   enter the two values that it asks for:
+4. **Service.** Create a Railway project from the GitHub repository. In the settings of the
+   service, generate a public domain and set:
 
-   | Variable       | Value                                   |
-   | -------------- | --------------------------------------- |
-   | `DATABASE_URL` | The connection string from step 2       |
-   | `BOT_SECRET`   | The text from step 3                    |
+   | Setting              | Value                             |
+   | -------------------- | --------------------------------- |
+   | Branch               | `main`, with **Wait for CI** on   |
+   | Region               | EU West (Amsterdam)               |
+   | Custom start command | `node packages/host/dist/main.js` |
+   | Healthcheck          | HTTP, path `/health`              |
+   | Serverless           | On                                |
+   | Draining time        | 60 seconds                        |
 
-5. **First start.** The log of the service should show `Listening`, `Ready` and
-   `Started the bots`. `https://<service>.onrender.com/health` answers with status 200.
-6. **Client addresses.** Run this on your computer:
+   The build needs no setting: Railway installs the packages and runs the `build` script.
+   Without npm in the start command, `SIGTERM` reaches the process that has to handle it.
+5. **Variables.** Add the [variables below](#variables) with your own domain in `PUBLIC_URL`,
+   and these two secrets, which belong nowhere else:
+
+   | Variable       | Value                             |
+   | -------------- | --------------------------------- |
+   | `DATABASE_URL` | The connection string from step 2 |
+   | `BOT_SECRET`   | The text from step 3              |
+
+   Railway sets `PORT` by itself.
+6. **First start.** Deploy. The log of the service should show `Listening`, `Ready` and
+   `Started the bots`. `https://<service>.up.railway.app/health` answers with status 200.
+7. **Client addresses.** Run this on your computer:
 
    ```sh
-   npm run check:address -- https://<service>.onrender.com
+   npm run check:address -- https://<service>.up.railway.app
    ```
 
-   It must end with `Clients cannot choose their address.` See [below](#client-addresses)
-   if it does not.
-7. **Page.** Open the address, start with a demo account and wait for the first trades.
+   It must end with `Clients cannot choose their address.`, and the address that it prints
+   must be the public one of your computer. See [below](#client-addresses) if not.
+8. **Page.** Open the address, start with a demo account and wait for the first trades.
 
-Render sets `RENDER_EXTERNAL_URL`, from which the server takes the allowed origin and the
-address of the preview image. With a domain of your own, also set
-`PUBLIC_URL=https://your-domain.example`.
+## Variables
 
-Later pushes to `main` are deployed after the checks have passed. The new version waits
-until the old one has stopped and released the lock. Until then, up to two minutes,
-visitors of the new version see that the market is waking up.
+A test loads this block, so that it always fits the server and the bots.
+
+```dotenv
+HOST=0.0.0.0
+PUBLIC_URL=https://tickforge-production.up.railway.app
+CLIENT_IP_HEADER=X-Real-IP
+DATABASE_IDLE_MS=60000
+LOCK_TIMEOUT_MS=300000
+SEASON_LENGTH_MINUTES=10080
+SEASON_MAX_COMMANDS=50000
+DEMO_CASH=100000000
+BOT_ACTIVITY=0.5
+BOT_MAX_COMMANDS_PER_SECOND=8
+STREAM_BOOK_INTERVAL_MS=250
+STREAM_MAX_CONNECTIONS=200
+STREAM_MAX_CONNECTIONS_PER_IP=20
+RATE_LIMIT_REQUESTS_PER_IP=600
+RATE_LIMIT_REQUESTS_PER_ACCOUNT=240
+RATE_LIMIT_NEW_ACCOUNTS_PER_IP=10
+```
+
+| Variable | Reason |
+| --- | --- |
+| `PUBLIC_URL` | Lets the page connect to the stream, and is the address in links to the preview image |
+| `DATABASE_IDLE_MS` | Closes the connection after a minute, before Neon suspends at five. An open connection would also keep the service awake. |
+| `LOCK_TIMEOUT_MS` | A new version waits this long for the old one, which Railway stops only after the new one is healthy |
+| `SEASON_MAX_COMMANDS` | Bounds the log, which every start reads and replays |
+| `SEASON_LENGTH_MINUTES` | A new season every Monday, if the market is not busy enough to reach the limit above |
+| `DEMO_CASH` | Balances that match the amounts the bots trade with |
+| `BOT_ACTIVITY` | The market still moves every second, with about half the traffic |
+| `STREAM_BOOK_INTERVAL_MS` | Fewer updates of the book and candles |
+| `RATE_LIMIT_REQUESTS_PER_IP` | The bots share one address and together stay below 480 |
+| `RATE_LIMIT_REQUESTS_PER_ACCOUNT` | One visitor cannot fill a season within minutes |
+
+The values were chosen with a benchmark [on a laptop](benchmarks.md#small-instance), under
+limits much tighter than those of Railway. Its results are not measurements of Railway:
+memory, processor time and start times there have not been measured.
 
 ## Client addresses
 
-Rate limits need the real address of a visitor. The documentation of Render does not say
-in which header it arrives. What is known:
+Rate limits need the real address of a visitor. Railway
+[documents](https://docs.railway.com/networking/public-networking/specs-and-limits)
+`X-Real-IP` as the header with the address of the client, but does not say what happens if
+a visitor sends that header. Step 7 therefore checks it: the script sends forged headers to
+`/v1/client`, and compares the addresses that the server sees. On December 30, 2026 the live
+demo passed, and saw the right address.
 
-- All traffic to Render passes through Cloudflare, and Cloudflare documents that it sets
-  `CF-Connecting-IP` to the address of the client.
-- An article by Render recommends the first entry of `X-Forwarded-For`. Visitors can write
-  that entry themselves, so this project does not use it.
+If the check fails, remove `CLIENT_IP_HEADER`. All visitors then share the allowance of
+Railway's proxy, which is strict but cannot be tricked.
 
-`render.yaml` therefore uses `CF-Connecting-IP`. Because this is a conclusion and not a
-documented promise, step 6 checks it: the script sends forged headers to `/v1/client`, and
-compares the address that the server sees with the one that Cloudflare reports. If the
-check fails, remove `CLIENT_IP_HEADER` in the settings of the service. All visitors then
-share one allowance, which is strict but cannot be tricked.
+## Updates
 
-## Chosen settings
+Railway deploys a push to `main` after all GitHub Actions workflows have passed, and skips
+it if one fails. The new version has to answer `/health` within five minutes. Then Railway
+sends `SIGTERM` to the old one, which cancels the orders of the bots, completes what it has
+accepted and releases the lock. Until then, visitors of the new version see that the market
+is waking up.
 
-Measured with `npm run bench:hosting`: the production build under hard limits of 512 MB and
-0.1 processors, with five viewers. [Conditions](benchmarks.md#small-instance)
+The draining time is the time between `SIGTERM` and the forced end. It is 0 by default,
+which can cut this short. Confirmed orders are safe even then, and the bots cancel leftover
+orders at the next start.
 
-| Setting | Value | Reason |
-| --- | ---: | --- |
-| `BOT_ACTIVITY` | 0.5 | About 280 commands per minute. The market still moves every second, with half the traffic. |
-| `SEASON_MAX_COMMANDS` | 50,000 | Three hours of watched trading. Bounds every start to 8.3 MB from the database and 3.6 s of replay. |
-| `SEASON_LENGTH_MINUTES` | 10,080 | A new season every Monday, if the market is not busy enough to reach the limit above |
-| `DATABASE_IDLE_MS` | 60,000 | Closes the connection before Neon does, which suspends after five minutes |
-| `LOCK_TIMEOUT_MS` | 300,000 | Render stops the old version only after the new one is healthy |
-| `STREAM_BOOK_INTERVAL_MS` | 250 | Fewer updates of the book and candles |
-| `RATE_LIMIT_REQUESTS_PER_IP` | 600 | The bots together stay below 480 |
-| `RATE_LIMIT_REQUESTS_PER_ACCOUNT` | 240 | One visitor cannot fill a season within minutes |
+## Prices and limits
 
-What this means for the monthly allowances:
+| [Railway](https://docs.railway.com/pricing/free-plan) | Trial | Free | Hobby |
+| --- | --- | --- | --- |
+| Price | $0, once for 30 days | $0 | $5 per month |
+| Included usage | $5 once | $5 per month | $5 per month |
+| Payment card | Not required | Not required | Required |
+| Largest service | 1 GB, 2 vCPU | 0.5 GB, 1 vCPU | 48 GB, 48 vCPU |
+| Choice of the region | Yes | No | Yes |
 
-| Allowance | Need | Margin |
-| --- | --- | --- |
-| Memory, 512 MB | Peak of 275 MB | 46% free |
-| Processor, 0.1 | 0.03 while trading | 70% free |
-| Neon storage, 1 GB | 12 MB for a full season, and up to twice that during a change | More than 95% free |
-| Neon compute, 100 hours at 1 CU | 0.25 CU while somebody trades, and 5 minutes after | 400 hours, or 13 per day |
-| Neon traffic, 5 GB | At most 8.3 MB for each start | 600 starts with a full log, or 20 per day |
-| Render traffic, 5 GB | Per hour 3.7 MB to the database and 3 MB for every viewer, and about 0.3 MB for each first visit | 390 hours with 3 viewers all the time, or 13 per day |
-| Render instance, 750 hours | One service | Enough for a whole month |
+[Usage](https://docs.railway.com/pricing/plans) costs $10 per GB of memory and $20 per vCPU
+for a whole month, and $0.05 per GB of outgoing traffic. A sleeping service uses no memory or
+processor time.
 
-## Limits of the free plans
+| [Neon](https://neon.com/docs/introduction/plans), free plan | Limit for each project |
+| --- | --- |
+| Compute | 100 CU-hours per month, which is 400 hours at 0.25 CU |
+| Storage | 1 GB |
+| Outgoing traffic | 5 GB per month |
 
-- **The first visit after a quiet time is slow.** Render stops a service that received
-  nothing for 15 minutes, and needs about a minute to start it again. It shows a loading
-  page of its own during that time.
-- **Pages keep the service awake only while they are used.** A visible page sends a small
-  request every five minutes. After ten minutes without input it disconnects, so that a
-  forgotten tab uses up nothing.
-- **Traffic is the limit that a popular market reaches first.** Without a payment method,
-  Render suspends free services for the rest of the month once the traffic is used up. With
-  one, it charges for more. Neon suspends the project until the next month.
+What this means in practice:
+
+- **The first visit after a quiet period is slow.** Railway puts the service to sleep 5 to 10
+  minutes after its last outgoing traffic. The next visit wakes it and takes a few seconds.
+  According to Railway, that first request may also fail with status 502; reloading helps.
+- **Pages keep the service awake only while they are used.** After ten minutes without input
+  a page disconnects, so that a forgotten tab uses up nothing.
+- **The service stops when the credit is used up:** on the free plan until the next month,
+  and at the end of the trial until you choose a plan and deploy again.
+- **After the trial, the free plan does not let you choose the region.** Another region than
+  Amsterdam means a longer way to the database.
 - **A program can keep the market busy** by claiming to be a viewer. If that happens, set
-  `BOT_ACTIVITY` lower or suspend the service.
-- **Render may restart a free service at any time.** Confirmed orders are safe, and pages
-  reconnect by themselves.
-- The processor of the laptop is not that of Render. Expect starts to take longer there.
+  `BOT_ACTIVITY` lower or stop the service.
 
 ## Operation
 
-- **Usage:** Render shows traffic and hours under *Billing*, Neon on the page of the project.
+- **Usage:** Railway shows it on the usage page of the workspace, Neon on the page of the
+  project.
 - **Logs** are JSON lines without tokens, addresses of visitors or connection strings.
 - **A new secret for the bots** creates new accounts for them. The old ones stay behind,
   so change it only if it has leaked.

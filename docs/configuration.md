@@ -1,7 +1,7 @@
 # Configuration
 
 All settings are environment variables. [`.env.example`](../.env.example) explains the
-most important ones, and [`render.yaml`](../render.yaml) has values for a small instance.
+most important ones, and the [deployment guide](deployment.md#variables) has values for a small instance.
 
 ## Server
 
@@ -17,7 +17,7 @@ most important ones, and [`render.yaml`](../render.yaml) has values for a small 
 | `LOCK_TIMEOUT_MS`     |     `10000` | Time to wait for another instance to stop                |
 | `DEMO_CASH`           |   `1000000` | Opening cash of a demo account                           |
 | `DEMO_ASSET`          |     `10000` | Opening asset balance of a demo account                  |
-| `PUBLIC_URL`          | `RENDER_EXTERNAL_URL` | Address of the page for visitors. Allowed as an origin of the stream, and used in links to the preview image. |
+| `PUBLIC_URL`          |       empty | Address of the page for visitors. Allowed as an origin of the stream, and used in links to the preview image. |
 | `WEB_ROOT`            | `packages/web/dist` | Built web interface. Without a build there is only the API. |
 | `STREAM_BOOK_INTERVAL_MS` |   `100` | Shortest time between two updates of book and candles    |
 | `STREAM_HEARTBEAT_MS` |     `15000` | Time between heartbeats                                  |
@@ -32,7 +32,7 @@ most important ones, and [`render.yaml`](../render.yaml) has values for a small 
 | `RATE_LIMIT_REQUESTS_PER_ACCOUNT` | `1800` | HTTP requests with one account's token per minute |
 | `SEASON_LENGTH_MINUTES` |       `0` | Length of a season, for example `10080` for a week; `0` for no schedule |
 | `SEASON_MAX_COMMANDS` |         `0` | Commands after which a season ends; `0` for no such limit |
-| `CLIENT_IP_HEADER`    |       empty | Header in which the proxy in front sends the address of the client, such as `CF-Connecting-IP` |
+| `CLIENT_IP_HEADER`    |       empty | Header in which the proxy in front sends the address of the client, such as `X-Real-IP` |
 | `TRUSTED_PROXIES`     |       empty | Addresses or ranges, such as `10.0.0.0/8`, whose `X-Forwarded-For` counts |
 
 `npm run demo` gives new accounts 100,000,000 in cash, so that both sides of the

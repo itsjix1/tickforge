@@ -77,8 +77,8 @@ of warm-up, so small differences mean nothing.
 | 0.5 | 250 ms | 50  | 290 | 0.032 | 79 + 69 MB  | 61 |
 | 0.5 | 250 ms | 150 | 294 | 0.041 | 107 + 70 MB | 75 |
 
-The row with five viewers uses the settings of `render.yaml`, which also cap the bots at 8
-commands per second. Peak committed memory was 243 to 275 MB in all runs. Each command sends
+The row with five viewers uses the settings of the [deployment guide](deployment.md#variables),
+which also cap the bots at 8 commands per second. None of this was measured on Railway. Peak committed memory was 243 to 275 MB in all runs. Each command sends
 about 220 bytes to the database and 32 bytes back.
 
 Starting with a log of realistic commands:

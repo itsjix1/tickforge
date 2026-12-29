@@ -232,7 +232,7 @@ motion and fits windows from 360 pixels.
 - **Database sleep:** the connection is closed while idle and while orders are being
   placed. Nothing may be lost or executed twice.
 - **Production process:** the bots crash twice and are started again, `SIGTERM` leaves an
-  empty book and exit code 0, and the settings in `render.yaml` are loaded for real.
+  empty book and exit code 0, and the settings in the deployment guide are loaded for real.
 - **Web interface:** unit tests cover formatting, the order form, profit and retries.
   Playwright drives the built page in a real browser against a real server: trading
   alone and between two people, lost answers, a crash of the server, an unknown token,

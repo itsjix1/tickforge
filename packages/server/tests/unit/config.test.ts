@@ -16,12 +16,7 @@ describe('loadConfig', () => {
 
   it.each([
     [{}, null, []],
-    [{ RENDER_EXTERNAL_URL: 'https://a.example' }, 'https://a.example', ['https://a.example']],
-    [
-      { RENDER_EXTERNAL_URL: 'https://a.example', PUBLIC_URL: 'https://b.example/' },
-      'https://b.example',
-      ['https://b.example'],
-    ],
+    [{ PUBLIC_URL: 'https://b.example/' }, 'https://b.example', ['https://b.example']],
     [
       { PUBLIC_URL: 'https://b.example', STREAM_ALLOWED_ORIGINS: 'https://c.example' },
       'https://b.example',

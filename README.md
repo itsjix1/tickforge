@@ -4,6 +4,10 @@
 exchange mechanics.** Visitors open a demo account with one click, place orders and
 watch how prices form, while trading bots keep the market moving.
 
+**[Live demo: tickforge-production.up.railway.app](https://tickforge-production.up.railway.app)**
+(the first visit after a quiet period takes a few seconds, because the server sleeps when
+nobody is there)
+
 Behind the page are a deterministic matching engine, an exchange core with exact
 settlement, a server that loses no confirmed order, and a live WebSocket stream. All of
 it is TypeScript, and the only infrastructure is one PostgreSQL database.
@@ -14,7 +18,7 @@ it is TypeScript, and the only infrastructure is one PostgreSQL database.
 | :---: | :---: |
 | <img src="docs/images/leaderboard.webp" width="640" alt="The leaderboard, which ranks people and bots separately"> | <img src="docs/images/mobile-arabic.webp" width="220" alt="The trading screen on a phone, mirrored for Arabic"> |
 
-## Try it
+## Run it on your computer
 
 Requires Node.js 22.18 to 26. Nothing else has to be installed: the demo brings its own
 PostgreSQL.
@@ -105,8 +109,9 @@ is not included. [All results and conditions](docs/benchmarks.md)
 | Trade to subscriber | p50 4.2 ms, p99 20.2 ms | 100 clients, after the commit, mains power |
 | Rebuild from 100,000 commands | 0.56 s | mains power |
 
-The production build with the settings of [`render.yaml`](render.yaml), under hard limits of
-512 MB and 0.1 processors (the database was not limited):
+The production build on the same laptop, with the settings of the
+[deployment guide](docs/deployment.md#variables) and under hard limits of 512 MB and 0.1
+processors (the database was not limited). These are not measurements of the live demo:
 
 | What | Result | Conditions |
 | --- | ---: | --- |
@@ -115,7 +120,7 @@ The production build with the settings of [`render.yaml`](render.yaml), under ha
 | Storage | 238 bytes per command | including the index |
 | Start with a full season | 9.2 s, of which 3.6 s replay | 50,000 commands |
 
-## Run it yourself
+## Run it in production
 
 ```sh
 npm run build
@@ -127,7 +132,7 @@ npm start              # server, web interface and bots
 [`.env.example`](.env.example) describes the important settings and how to load them from
 a file.
 
-- [Deployment](docs/deployment.md) on the free plans of Render and Neon, step by step
+- [Deployment](docs/deployment.md) on Railway and Neon, step by step
 - [Configuration](docs/configuration.md) with every variable
 - [API](docs/api.md) with limits, errors and the stream client
 - [Architecture](docs/architecture.md) of the engine, durability, seasons, bots and tests
@@ -161,8 +166,8 @@ from `npx playwright install chromium`. GitHub Actions runs all checks on Linux.
   without input, but a program can claim to be watching and keep the bots trading.
 - **Rate limits only slow abuse down.** They are kept in memory and per address. They do
   not replace protection against floods.
-- **On free plans** the first visitor after a quiet time waits about a minute, and heavy
-  use can exhaust the monthly traffic. [Details](docs/deployment.md#limits-of-the-free-plans)
+- **The live demo sleeps when nobody is there,** so the first visit after a quiet period takes
+  a few seconds. Heavy use can exhaust its credit. [Details](docs/deployment.md#prices-and-limits)
 - **Tested against crashes and lost connections,** but not against power loss or a failing
   disk.
 - **Reduced on purpose:** no fees, deposits or withdrawals, and no amend, stop, post-only,
