@@ -12,9 +12,9 @@
     "dev": "vite",
     "typecheck": "tsc -p src && tsc -p .",
     "test": "vitest run",
-    "test:e2e": "vite build --logLevel warn && playwright test --project=tests",
-    "screenshots": "vite build --logLevel warn && playwright test --project=screenshots",
-    "presentation": "vite build --logLevel warn && playwright test --project=presentation"
+    "test:e2e": "vite build --logLevel warn && node --conditions=@tickforge/source ../../node_modules/@playwright/test/cli.js test --project=tests",
+    "screenshots": "vite build --logLevel warn && node --conditions=@tickforge/source ../../node_modules/@playwright/test/cli.js test --project=screenshots",
+    "presentation": "vite build --logLevel warn && node --conditions=@tickforge/source ../../node_modules/@playwright/test/cli.js test --project=presentation"
   },
   "dependencies": {
     "@fontsource-variable/hanken-grotesk": "^6.0.1",
