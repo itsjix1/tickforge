@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { CloseCode, type ClientMessage } from '@tickforge/protocol';
 import { describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
+import { fillSystemBuffers, withAcceptedSocket } from '../support/backpressure.ts';
 import {
   call,
   cancelOrder,
@@ -430,15 +431,19 @@ it('disconnects a slow client without delaying orders or other clients', async (
   const { url } = await startTestServer(await createDatabase(), {
     STREAM_BOOK_INTERVAL_MS: '5',
     STREAM_MAX_BUFFER_BYTES: '20000',
+    // A paused client answers no pings. It must be dropped for its buffer alone.
+    STREAM_HEARTBEAT_MS: '600000',
   });
   const accounts = await Promise.all([openAccount(url), openAccount(url)]);
-  const slow = await StreamProbe.open(url);
+  const [slow, slowSocket] = await withAcceptedSocket(() => StreamProbe.open(url));
   const fast = await StreamProbe.open(url);
   for (const probe of [slow, fast]) {
     await probe.subscribe({ channel: 'book' });
     await probe.subscribe({ channel: 'trades' });
   }
   slow.socket.pause();
+  await fillSystemBuffers(slowSocket);
+  expect(slow.closed).toBeNull();
 
   const durations: number[] = [];
   let round = 0;
