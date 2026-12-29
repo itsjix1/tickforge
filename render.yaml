@@ -1,0 +1,63 @@
+# Blueprint for one free web service on Render with a free Neon database.
+# docs/deployment.md explains the steps and where the numbers come from.
+services:
+  - type: web
+    name: tickforge
+    runtime: node
+    plan: free
+    region: frankfurt # Create the Neon project in the same city: AWS eu-central-1.
+    branch: main
+    autoDeployTrigger: checksPass
+    buildCommand: npm ci --include=dev && npm run build
+    # Without npm in between, SIGTERM reaches the process that has to handle it.
+    startCommand: node packages/host/dist/main.js
+    healthCheckPath: /health
+    maxShutdownDelaySeconds: 60
+    envVars:
+      # Secrets. Render asks for them when the Blueprint is created.
+      - key: DATABASE_URL
+        sync: false
+      - key: BOT_SECRET
+        sync: false
+
+      - key: HOST
+        value: 0.0.0.0
+      # Set by Cloudflare, through which all traffic to Render passes.
+      # Check it after the first deployment: npm run check:address -- https://...
+      - key: CLIENT_IP_HEADER
+        value: CF-Connecting-IP
+
+      # Lets the database suspend itself when nobody trades.
+      - key: DATABASE_IDLE_MS
+        value: "60000"
+      # A new version waits this long for the old one to stop.
+      - key: LOCK_TIMEOUT_MS
+        value: "300000"
+
+      # Both limit the log, which every start reads and replays.
+      - key: SEASON_LENGTH_MINUTES
+        value: "10080"
+      - key: SEASON_MAX_COMMANDS
+        value: "50000"
+
+      # Balances that match the amounts the bots trade with.
+      - key: DEMO_CASH
+        value: "100000000"
+
+      # Traffic is the scarcest resource of the free plans.
+      - key: BOT_ACTIVITY
+        value: "0.5"
+      - key: BOT_MAX_COMMANDS_PER_SECOND
+        value: "8"
+      - key: STREAM_BOOK_INTERVAL_MS
+        value: "250"
+      - key: STREAM_MAX_CONNECTIONS
+        value: "200"
+      - key: STREAM_MAX_CONNECTIONS_PER_IP
+        value: "20"
+      - key: RATE_LIMIT_REQUESTS_PER_IP
+        value: "600"
+      - key: RATE_LIMIT_REQUESTS_PER_ACCOUNT
+        value: "240"
+      - key: RATE_LIMIT_NEW_ACCOUNTS_PER_IP
+        value: "10"
