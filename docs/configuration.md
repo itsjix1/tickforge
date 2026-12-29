@@ -37,7 +37,7 @@ most important ones, and [`render.yaml`](../render.yaml) has values for a small 
 
 `npm run demo` gives new accounts 100,000,000 in cash, so that both sides of the
 market are worth about the same, and logs only warnings. It passes all variables on.
-For example, `SEASON_LENGTH_MINUTES=10 npm run demo` shows several [seasons](design.md#seasons)
+For example, `SEASON_LENGTH_MINUTES=10 npm run demo` shows several [seasons](architecture.md#seasons)
 within an hour, but the first one also ends the market that was kept in `.data/demo`.
 
 ## Bots

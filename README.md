@@ -74,7 +74,7 @@ memory and are a pure function of that log.
 
 - **The log is the truth.** Nothing is answered before it is committed, and the state can
   always be rebuilt. If the outcome of a commit is unknown, the server does not guess: it
-  reads the log again. [Durability](docs/design.md#durability)
+  reads the log again. [Durability](docs/architecture.md#durability)
 - **One writer, enforced by the database.** The connection that writes holds an advisory
   lock, so two instances can never both accept orders, not even during a deployment.
 - **Safe retries.** Every order carries an ID chosen by the client. Sending it again
@@ -90,7 +90,7 @@ memory and are a pure function of that log.
 - **No trust in forged headers.** The address of a client comes from one configured header
   or from trusted proxies. A script checks a running deployment for forgeries.
 - **Seasons bound the log.** After a week, or a set number of commands, balances return to
-  the start and the log begins anew in a single transaction. [Seasons](docs/design.md#seasons)
+  the start and the log begins anew in a single transaction. [Seasons](docs/architecture.md#seasons)
 
 ## Measured
 
@@ -130,7 +130,7 @@ a file.
 - [Deployment](docs/deployment.md) on the free plans of Render and Neon, step by step
 - [Configuration](docs/configuration.md) with every variable
 - [API](docs/api.md) with limits, errors and the stream client
-- [Design](docs/design.md) of the engine, durability, seasons, bots and tests
+- [Architecture](docs/architecture.md) of the engine, durability, seasons, bots and tests
 
 ### Development
 
