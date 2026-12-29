@@ -170,7 +170,8 @@ describe('account channel', () => {
     const ask = orderIdOf(await placeOrder(url, alice, limit('sell', 10, 5)));
     const bid = orderIdOf(await placeOrder(url, bob, limit('buy', 12, 2)));
     await cancelOrder(url, alice, ask);
-    await sendTraffic(url, [alice, bob], 300, 'mixed');
+    // With only two accounts, many orders that would match are self-trades.
+    await sendTraffic(url, [alice, bob], 1_000, 'mixed');
     await Promise.all(probes.map((probe) => probe.nextHeartbeat()));
 
     const { state } = await replayLog(databaseUrl);
