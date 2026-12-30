@@ -1,7 +1,7 @@
 import { onTestFinished } from 'vitest';
 import { NO_LIMITS } from '../../dev/no-limits.ts';
 import { loadConfig } from '../../src/config.ts';
-import { startServer, type RunningServer } from '../../src/server.ts';
+import { startServer, type RunningServer, type ServerHooks } from '../../src/server.ts';
 
 export interface TestServer extends RunningServer {
   /** Everything the server has logged so far. */
@@ -16,8 +16,9 @@ export const DEFAULT_LIMITS = Object.fromEntries(Object.keys(NO_LIMITS).map((nam
 export async function startTestServer(
   databaseUrl: string,
   env: Readonly<Record<string, string>> = {},
+  hooks: Pick<ServerHooks, 'onApplied'> = {},
 ): Promise<TestServer> {
-  const server = await launchTestServer(databaseUrl, env);
+  const server = await launchTestServer(databaseUrl, env, hooks);
   onTestFinished(() => server.close());
   return server;
 }
@@ -26,6 +27,7 @@ export async function startTestServer(
 export async function launchTestServer(
   databaseUrl: string,
   env: Readonly<Record<string, string>> = {},
+  hooks: Pick<ServerHooks, 'onApplied'> = {},
 ): Promise<TestServer> {
   const lines: string[] = [];
   const fatalErrors: unknown[] = [];
@@ -38,6 +40,7 @@ export async function launchTestServer(
     ...env,
   });
   const server = await startServer(config, {
+    ...hooks,
     onFatal: (error) => fatalErrors.push(error),
     logStream: { write: (line) => lines.push(line) },
   });

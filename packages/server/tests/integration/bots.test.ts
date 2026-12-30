@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { setImmediate as nextTurn, setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { Bots, botToken, loadConfig } from '@tickforge/bots';
+import { Bots, botToken, loadConfig, type BotsOptions, type Clock } from '@tickforge/bots';
 import type { Seasons } from '@tickforge/protocol';
 import { expect, it, onTestFinished } from 'vitest';
 import { findFreePort } from '../../dev/postgres.ts';
@@ -30,7 +30,11 @@ interface StartedBots {
   readonly commands: number[];
 }
 
-function startBots(url: string, env: Record<string, string> = {}): StartedBots {
+function startBots(
+  url: string,
+  env: Record<string, string> = {},
+  options: Partial<BotsOptions> = {},
+): StartedBots {
   const log: string[] = [];
   const commands: number[] = [];
   const config = loadConfig({ TICKFORGE_URL: url, BOT_SECRET: SECRET, ...BOTS, ...env });
@@ -42,6 +46,7 @@ function startBots(url: string, env: Record<string, string> = {}): StartedBots {
       }
       return fetch(input, init);
     },
+    ...options,
   });
   onTestFinished(async () => {
     await bots.stop();
@@ -134,24 +139,57 @@ it('asks for no more than the accounts can pay for', async () => {
 });
 
 it('never exceeds the global rate cap, not even when cancelling', async () => {
+  const LIMIT = 15;
+  // The time of this clock passes only while the bots wait for the cap, and only after the
+  // server has answered every command. So the speed of the machine changes no measured time.
+  let now = 0;
+  let unanswered = 0;
+  const clock: Clock = {
+    now: () => now,
+    sleep: async (ms) => {
+      do {
+        await nextTurn();
+      } while (unanswered > 0);
+      now += ms;
+    },
+  };
+  const sent: { readonly method: string | undefined; readonly time: number }[] = [];
+  const applied: number[] = [];
+
   const databaseUrl = await createDatabase();
-  const { url } = await startTestServer(databaseUrl, SERVER);
-  const { bots, commands } = startBots(url, {
-    BOT_ACTIVITY: '100',
-    BOT_MAX_COMMANDS_PER_SECOND: '15',
+  const { url } = await startTestServer(databaseUrl, SERVER, {
+    onApplied: (batch) => applied.push(...batch.map(() => now)),
+  });
+  const env = { BOT_ACTIVITY: '100', BOT_MAX_COMMANDS_PER_SECOND: String(LIMIT) };
+  const { bots } = startBots(url, env, {
+    clock,
+    fetch: async (input, init) => {
+      if (init?.method === 'GET') {
+        return fetch(input, init);
+      }
+      sent.push({ method: init?.method, time: now });
+      unanswered += 1;
+      try {
+        return await fetch(input, init);
+      } finally {
+        unanswered -= 1;
+      }
+    },
   });
   await watch(url);
-  await sleep(6_000);
+  await waitUntil('the bots have sent many commands', () => sent.length > 10 * LIMIT);
+  const beforeStop = sent.length;
   expect(await bots.stop()).toBe(true);
 
   expect(await bookOf(url)).toEqual(EMPTY);
-  const log = await readLog(databaseUrl);
-  expect(log).toHaveLength(commands.length);
-  expect(commands.length).toBeGreaterThan(70);
-  // Measured a moment after the permission, hence the small tolerance.
-  expect(peak(commands, 980)).toBeLessThanOrEqual(15);
-  // The cap covers the time in the log as well, apart from network delays.
-  expect(peak(log.map((entry) => entry.timestamp), 900)).toBeLessThanOrEqual(17);
+  // At the end there are more orders to cancel than the cap allows at once.
+  const last = sent.slice(beforeStop).filter(({ method }) => method === 'DELETE');
+  expect(last.length).toBeGreaterThan(LIMIT);
+  // The bots use the cap in full, and never more, neither when sending nor in the log.
+  expect(peak(sent.map(({ time }) => time), 1_000)).toBe(LIMIT);
+  expect(peak(applied, 1_000)).toBe(LIMIT);
+  expect(applied).toHaveLength(sent.length);
+  expect(await readLog(databaseUrl)).toHaveLength(sent.length);
 });
 
 it('keeps its accounts over restarts of the server and of the bots', async () => {

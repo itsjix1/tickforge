@@ -6,7 +6,7 @@ import { botToken } from './bot-token.ts';
 import type { BotConfig } from './config.ts';
 import { FairPrice, STEP_MS } from './fair-price.ts';
 import { seededRandom } from './random.ts';
-import { RateLimiter } from './rate-limiter.ts';
+import { RateLimiter, type Clock } from './rate-limiter.ts';
 import { marketMaker } from './strategies/market-maker.ts';
 import { randomTrader } from './strategies/random-trader.ts';
 import type { MarketView, Strategy } from './strategies/strategy.ts';
@@ -34,6 +34,8 @@ const KINDS = [
 export interface BotsOptions {
   readonly log: (message: string) => void;
   readonly fetch?: typeof globalThis.fetch;
+  /** Measures the global rate cap, by default in real time. */
+  readonly clock?: Clock;
 }
 
 /**
@@ -57,7 +59,7 @@ export class Bots {
   #running: Promise<unknown> = Promise.resolve();
   #stopped: Promise<boolean> | null = null;
 
-  constructor(config: BotConfig, { log, fetch }: BotsOptions) {
+  constructor(config: BotConfig, { log, fetch, clock }: BotsOptions) {
     this.#config = config;
     this.#log = log;
     this.#random = seededRandom(config.seed);
@@ -67,7 +69,7 @@ export class Bots {
 
     const shared = {
       baseUrl: config.baseUrl,
-      limiter: new RateLimiter(config.maxCommandsPerSecond),
+      limiter: new RateLimiter(config.maxCommandsPerSecond, clock),
       runId: `${Date.now().toString(36)}${randomBytes(3).toString('hex')}`,
       stopping: this.#stopping.signal,
       abandoned: this.#abandoned.signal,

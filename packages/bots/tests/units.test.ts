@@ -40,6 +40,16 @@ describe('RateLimiter', () => {
     );
   });
 
+  it('waits in real time by default', async () => {
+    const limiter = new RateLimiter(3);
+    const start = performance.now();
+    for (let count = 0; count < 7; count += 1) {
+      await limiter.take(never);
+    }
+    // A slow machine can only take longer.
+    expect(performance.now() - start).toBeGreaterThanOrEqual(2_000);
+  });
+
   it('serves requests in order and continues after an aborted one', async () => {
     const limiter = new RateLimiter(2);
     const order: string[] = [];
