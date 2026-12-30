@@ -57,6 +57,7 @@ test('has targets for fingers and opens the right keyboard', async ({ browser, m
     await page.getByRole('button', { name: language }).click();
     for (const screen of SCREENS) {
       await page.locator(`.nav a[href="#/${screen}"]`).click();
+      await expect(page.locator('.spinner')).toHaveCount(0);
       const tabs = screen === 'trade' ? await page.locator('.trade-panels > .tabs button').all() : [];
       for (const tab of [null, ...tabs]) {
         await tab?.click();
@@ -81,6 +82,39 @@ test('neither reloads when pulled down nor zooms by accident', async ({ browser,
   await page.context().close();
 });
 
+interface Insets {
+  readonly top: number;
+  readonly bottom: number;
+  readonly left: number;
+  readonly right: number;
+}
+
+/** What the notch, the gesture bar or the navigation covers at the end of the page. */
+const findCovered = (page: Page, insets: Insets) =>
+  page.evaluate(({ top, bottom, left, right }) => {
+    scrollTo(0, document.documentElement.scrollHeight);
+    const found: string[] = [];
+    const nav = document.querySelector('.nav')?.getBoundingClientRect();
+    const isBar = innerWidth < 720;
+    for (const element of document.querySelectorAll('.nav-link, main .card, main h1')) {
+      const box = element.getBoundingClientRect();
+      const isWrong =
+        box.left < left ||
+        box.right > innerWidth - right ||
+        (element.matches('.nav-link') && (box.top < top || box.bottom > innerHeight - bottom)) ||
+        // Everything can be scrolled out from under the bar.
+        (isBar && !element.matches('.nav-link') && box.bottom > (nav?.top ?? 0));
+      if (isWrong && !element.matches('.visually-hidden')) {
+        found.push(`${element.className}: ${JSON.stringify(box)}`);
+      }
+    }
+    // The bar reaches the edge of the screen, and only its contents stay above.
+    if (isBar && nav?.bottom !== innerHeight) {
+      found.push(`nav ends at ${nav?.bottom}`);
+    }
+    return found;
+  }, insets);
+
 for (const [name, size, insets] of [
   ['upright', { width: 390, height: 844 }, { top: 47, bottom: 34, left: 0, right: 0 }],
   ['on its side', { width: 844, height: 390 }, { top: 0, bottom: 21, left: 47, right: 47 }],
@@ -96,33 +130,11 @@ for (const [name, size, insets] of [
       await page.getByRole('button', { name: language }).click();
       for (const screen of SCREENS) {
         await page.locator(`.nav a[href="#/${screen}"]`).click();
-        await page.evaluate(() => {
-          scrollTo(0, document.documentElement.scrollHeight);
-        });
-        const outside = await page.evaluate(({ top, bottom, left, right }) => {
-          const found: string[] = [];
-          const nav = document.querySelector('.nav')?.getBoundingClientRect();
-          const isBar = innerWidth < 720;
-          for (const element of document.querySelectorAll('.nav-link, main .card, main h1')) {
-            const box = element.getBoundingClientRect();
-            const isWrong =
-              box.left < left ||
-              box.right > innerWidth - right ||
-              (element.matches('.nav-link') &&
-                (box.top < top || box.bottom > innerHeight - bottom)) ||
-              // Everything can be scrolled out from under the bar.
-              (isBar && !element.matches('.nav-link') && box.bottom > (nav?.top ?? 0));
-            if (isWrong && !element.matches('.visually-hidden')) {
-              found.push(`${element.className}: ${JSON.stringify(box)}`);
-            }
-          }
-          // The bar reaches the edge of the screen, and only its contents stay above.
-          if (isBar && nav?.bottom !== innerHeight) {
-            found.push(`nav ends at ${nav?.bottom}`);
-          }
-          return found;
-        }, insets);
-        expect(outside, `${screen} after ${language}`).toEqual([]);
+        await expect(page.locator('.spinner')).toHaveCount(0);
+        // Data that arrives late makes the page longer, so every attempt scrolls again.
+        await expect
+          .poll(() => findCovered(page, insets), { message: `${screen} after ${language}` })
+          .toEqual([]);
         await page.evaluate(() => {
           scrollTo(0, 0);
         });

@@ -224,7 +224,8 @@ for (const [language, text] of Object.entries(OFFLINE)) {
     await expect(status).toHaveText(text.label);
     await expect(page.getByText(text.since)).toBeVisible();
     await expect(page.locator('.last-price .tag')).toHaveText(text.tag);
-    expect(await color()).not.toBe(liveColor);
+    // With reduced motion, a new color takes effect one frame later.
+    await expect.poll(color).not.toBe(liveColor);
     await expectAccessible(page, 'offline with old prices');
 
     // An order would be sent much later, at a price that nobody could foresee.
