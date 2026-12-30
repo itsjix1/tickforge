@@ -20,6 +20,8 @@ import { Empty, Loading, Num, Segmented } from './basics.tsx';
 const INTERVALS: readonly CandleInterval[] = ['1m', '5m', '15m'];
 /** Older candles are requested when fewer than this many are left on that side. */
 const LOAD_MARGIN = 20;
+/** Half the height of the pointer's price label, rounded up, in pixels. */
+const LABEL_MARGIN = 10;
 
 const COLORS = {
   card: '#1b1b1f',
@@ -67,7 +69,12 @@ function createMarketChart(container: HTMLElement) {
       vertLine: { color: COLORS.text, labelBackgroundColor: COLORS.raised },
       horzLine: { color: COLORS.text, labelBackgroundColor: COLORS.raised },
     },
-    rightPriceScale: { borderColor: COLORS.border, scaleMargins: { top: 0.08, bottom: 0.24 } },
+    rightPriceScale: {
+      borderColor: COLORS.border,
+      scaleMargins: { top: 0.08, bottom: 0.24 },
+      // Leaves out a price that the edge would cut off.
+      entireTextOnly: true,
+    },
     timeScale: {
       borderColor: COLORS.border,
       rightOffset: 4,
@@ -193,7 +200,15 @@ function ChartCanvas({
       showLatest();
     });
 
-    chart.subscribeCrosshairMove(({ time }) => {
+    chart.subscribeCrosshairMove(({ time, point }) => {
+      if (point !== undefined) {
+        // The same for the price at the pointer, which has no such option.
+        const { height } = chart.paneSize();
+        const labelVisible = point.y >= LABEL_MARGIN && point.y <= height - LABEL_MARGIN;
+        if (labelVisible !== chart.options().crosshair.horzLine.labelVisible) {
+          chart.applyOptions({ crosshair: { horzLine: { labelVisible } } });
+        }
+      }
       const hovered =
         time === undefined
           ? undefined
