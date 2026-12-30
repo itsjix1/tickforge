@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { useText } from '../i18n/language.tsx';
-import { useIsCompact } from '../lib/hooks.ts';
+import { useCloseRequest, useIsCompact } from '../lib/hooks.ts';
 
 export const TOUR_STEPS = ['chart', 'book', 'order', 'orders'] as const;
 export type TourStep = (typeof TOUR_STEPS)[number];
@@ -20,7 +20,8 @@ function placeNextTo(target: DOMRect, width: number, height: number): CSSPropert
   return { left, top };
 }
 
-/** Explains the trading screen. The page stays usable, and Escape ends the tour. */
+/** Explains the trading screen. The page stays usable, and Escape or the back
+ * button of Android ends the tour. */
 export function Tour({
   step,
   onStep,
@@ -68,17 +69,7 @@ export function Tour({
     heading.current?.focus({ preventScroll: true });
   }, [step]);
 
-  useEffect(() => {
-    const close = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onEnd();
-      }
-    };
-    window.addEventListener('keydown', close);
-    return () => {
-      window.removeEventListener('keydown', close);
-    };
-  }, [onEnd]);
+  useCloseRequest(onEnd);
 
   return (
     <div className="tour" role="dialog" aria-label={text.label} ref={card} style={position}>

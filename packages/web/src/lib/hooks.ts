@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore, type RefObject } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 
 function mediaHook(query: string): () => boolean {
   const media = matchMedia(query);
@@ -19,6 +19,65 @@ function subscribeResize(listener: () => void): () => void {
   return () => {
     window.removeEventListener('resize', listener);
   };
+}
+
+function subscribeNetwork(listener: () => void): () => void {
+  window.addEventListener('online', listener);
+  window.addEventListener('offline', listener);
+  return () => {
+    window.removeEventListener('online', listener);
+    window.removeEventListener('offline', listener);
+  };
+}
+
+/** False only if the device is certain that it has no network. */
+export const useIsOnline = () => useSyncExternalStore(subscribeNetwork, () => navigator.onLine);
+
+/** True once `value` has been true for this long. */
+export function useLasting(value: boolean, ms: number): boolean {
+  const [isLasting, setIsLasting] = useState(false);
+  useEffect(() => {
+    if (!value) {
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setIsLasting(true);
+    }, ms);
+    return () => {
+      clearTimeout(timer);
+      setIsLasting(false);
+    };
+  }, [value, ms]);
+  return value && isLasting;
+}
+
+/** Newer than the types of the compiler. */
+declare global {
+  interface Window {
+    readonly CloseWatcher?: new () => EventTarget & { destroy(): void };
+  }
+}
+
+/** Calls `onClose` for Escape and, where the browser supports it, for Android's back button. */
+export function useCloseRequest(onClose: () => void): void {
+  useEffect(() => {
+    if (window.CloseWatcher !== undefined) {
+      const watcher = new window.CloseWatcher();
+      watcher.addEventListener('close', onClose);
+      return () => {
+        watcher.destroy();
+      };
+    }
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', close);
+    return () => {
+      window.removeEventListener('keydown', close);
+    };
+  }, [onClose]);
 }
 
 /** Heights in pixels: everything around the order book, and one row of each side. */

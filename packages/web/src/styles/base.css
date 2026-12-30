@@ -15,6 +15,14 @@
 
   --gap: 12px;
 
+  /* Notches, rounded corners and the gesture bar of phones. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  /* The largest value while the bars of a browser come and go. */
+  --safe-bottom-max: env(safe-area-max-inset-bottom, var(--safe-bottom));
+
   color-scheme: dark;
   background: var(--canvas);
   color: var(--text);
@@ -22,6 +30,10 @@
   font-size: 14px;
   line-height: 1.5;
   -webkit-text-size-adjust: 100%;
+  /* Pulling the page down must not load it again and lose a half-written order. */
+  overscroll-behavior: none;
+  /* No zoom after two quick taps. Zooming with two fingers still works. */
+  touch-action: manipulation;
 }
 
 :root[lang='ar'] {

@@ -59,6 +59,8 @@ function createMarketChart(container: HTMLElement) {
       // an inline style sheet, which the content security policy forbids.
       attributionLogo: false,
     },
+    // A finger that moves up or down scrolls the page, not the chart.
+    handleScroll: { vertTouchDrag: false },
     grid: { vertLines: { color: COLORS.grid }, horzLines: { color: COLORS.grid } },
     crosshair: {
       mode: CrosshairMode.Normal,
