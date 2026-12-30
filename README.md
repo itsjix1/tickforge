@@ -1,8 +1,8 @@
 # Tickforge
 
-**A simulated stock exchange that runs in the browser, with fake money and real
-exchange mechanics.** Visitors open a demo account with one click, place orders and
-watch how prices form, while trading bots keep the market moving.
+**A simulated stock exchange with fake money and real exchange mechanics, as an
+installable web app with an Android package.** Visitors open a demo account with one click,
+place orders and watch how prices form, while trading bots keep the market moving.
 
 **[Live demo: tickforge-production.up.railway.app](https://tickforge-production.up.railway.app)**
 (the first visit after a quiet period takes a few seconds, because the server sleeps when
@@ -17,6 +17,17 @@ it is TypeScript, and the only infrastructure is one PostgreSQL database.
 | Leaderboard of a season | On a phone, in Arabic |
 | :---: | :---: |
 | <img src="docs/images/leaderboard.webp" width="640" alt="The leaderboard, which ranks people and bots separately"> | <img src="docs/images/mobile-arabic.webp" width="220" alt="The trading screen on a phone, mirrored for Arabic"> |
+
+## Install it as an app
+
+The [live demo](https://tickforge-production.up.railway.app) runs in any current browser and
+can be installed from there: with **Install app** on Android and on computers, and with
+**Share → Add to Home Screen** in Safari on an iPhone. The app opens at once, also while the
+server wakes up, and says clearly when prices are not live.
+
+For Android there is also a small package in [`android/`](android), which shows the same site
+on the whole screen as a Trusted Web Activity. There is one code base and no separate mobile
+interface. [How installation, updates and signing work](docs/app.md)
 
 ## Run it on your computer
 
@@ -72,7 +83,8 @@ memory and are a pure function of that log.
 | [`client`](packages/client) | Typed client for browsers and Node.js, with a local order book |
 | [`bots`](packages/bots) | Market makers, random traders and trend followers |
 | [`host`](packages/host) | Runs the server and the bots with one command |
-| [`web`](packages/web) | Interface in English and Arabic, built with React and Lightweight Charts |
+| [`web`](packages/web) | Installable interface in English and Arabic, built with React and Lightweight Charts |
+| [`android`](android) | Android package that shows the live site. Built with Gradle, not with npm. |
 
 ## Engineering decisions
 
@@ -88,6 +100,9 @@ memory and are a pure function of that log.
 - **A database that may sleep.** When nobody trades, the server closes its connection and
   lets a serverless database suspend itself. The next order wakes it, takes the lock again
   and compares the state with the log. Visitors see "waking up" and not an error.
+- **Offline without old prices.** The service worker stores the page and its assets from a
+  fixed list, never an answer of the API. A new version waits until the visitor agrees and
+  no order is in progress. [The installable app](docs/app.md)
 - **Bots without privileges.** They use the public API from their own process, which does
   not even get the address of the database. Their tokens are derived from one secret with
   HMAC-SHA256, so they need no storage and return to the same accounts after every start.
@@ -136,6 +151,7 @@ a file.
 - [Configuration](docs/configuration.md) with every variable
 - [API](docs/api.md) with limits, errors and the stream client
 - [Architecture](docs/architecture.md) of the engine, durability, seasons, bots and tests
+- [The installable app](docs/app.md): offline behavior, updates, and the Android package
 
 ### Development
 
@@ -162,8 +178,12 @@ from `npx playwright install chromium`. GitHub Actions runs all checks on Linux.
 - **Several accounts per person are possible.** Trades with oneself are prevented within
   an account, but not between two accounts of the same person, so a leaderboard can be
   influenced. Bots label themselves, and a program that does not is ranked among people.
-- **Viewers are counted by what clients say.** The page stops counting after ten minutes
-  without input, but a program can claim to be watching and keep the bots trading.
+- **Viewers are counted by what clients say.** The page stops counting when it is
+  hidden or has had no input for ten minutes, but a program can claim to be watching and
+  keep the bots trading.
+- **The app needs a connection to trade.** Without one it opens, but shows no market. The
+  Android package also needs an installed browser that supports Trusted Web Activities, such
+  as Chrome.
 - **Rate limits only slow abuse down.** They are kept in memory and per address. They do
   not replace protection against floods.
 - **The live demo sleeps when nobody is there,** so the first visit after a quiet period takes

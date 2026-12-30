@@ -146,8 +146,8 @@ What this means in practice:
 - **The first visit after a quiet period is slow.** Railway puts the service to sleep 5 to 10
   minutes after its last outgoing traffic. The next visit wakes it and takes a few seconds.
   According to Railway, that first request may also fail with status 502; reloading helps.
-- **Pages keep the service awake only while they are used.** After ten minutes without input
-  a page disconnects, so that a forgotten tab uses up nothing.
+- **Pages keep the service awake only while they are used.** After ten minutes without input,
+  or one in the background, a page disconnects, so that a forgotten tab uses up nothing.
 - **The service stops when the credit is used up:** on the free plan until the next month,
   and at the end of the trial until you choose a plan and deploy again.
 - **After the trial, the free plan does not let you choose the region.** Another region than

@@ -186,13 +186,19 @@ says so on every screen.
   are formatted and added up as integers.
 - **Few updates.** Stream messages are collected and shown once per animation frame,
   and only the parts that show the changed data render again.
-- **Viewers.** The page counts as a viewer only while its tab is visible. After ten
-  minutes without any input it disconnects, says so, and continues with the next movement
-  or key.
+- **Viewers.** The page counts as a viewer only while it is visible. It disconnects after
+  a minute in the background, or after ten minutes without any input, says so, and continues
+  with the next movement or key.
+- **Return from the background.** A phone may freeze a page and drop its connection without
+  a word. When the page is visible again, or the network is back, it replaces a connection
+  that has been silent for too long at once, instead of waiting for a timeout.
+- **Installable.** A service worker stores the page and its assets, and nothing from the
+  API. Old prices are never shown as live. [The installable app](app.md)
 - **Languages.** Arabic has a mirrored layout. The chart, numbers and prices stay
   left-to-right.
 - **Security.** The Content-Security-Policy allows only files and connections of the
-  same origin, and neither inline scripts nor inline style sheets. The account's
+  same origin, and neither inline scripts nor inline style sheets. The manifest and the
+  service worker need no exception. The account's
   token is kept in the browser's local storage.
 
 The interface targets WCAG 2.2 AA. It works with the keyboard alone, respects reduced
@@ -238,10 +244,15 @@ motion and fits windows from 360 pixels.
   alone and between two people, lost answers, a crash of the server, an unknown token,
   a new season while the page is open, both languages, a 360 pixel window, and automated
   accessibility checks.
+- **Installed app:** the browser tests list everything that the service worker has stored,
+  open the page without a server and without a network, and update it while an order has no
+  answer yet. On an emulated phone they check the return from the background, the space for
+  notches, the size of touch targets and the instructions for iPhones.
 
 ## Project structure
 
 ```text
+android/        Android package that shows the live site, and the script that signs it
 packages/
   engine/       src, tests, bench
   exchange/     src, tests
@@ -278,6 +289,8 @@ packages/
       components/   chart, order book, order form and other parts
       screens/      welcome, trade, portfolio, leaderboard, help
       i18n/         English and Arabic texts
+    service-worker/  stores the page, so that it opens without the server
+    public/       manifest, icons and other files with a fixed address
     tests/        unit
     e2e/          browser tests, screenshots and pictures of the README
 ```
