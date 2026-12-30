@@ -226,7 +226,7 @@ test('is live again at once after the phone slept', async ({ page, market }) => 
     connections.length = 0;
     await page.clock.runFor('10:00');
     expect(connections).toEqual([]);
-    expect(viewers).toBe(0);
+    await expect.poll(() => viewers).toBe(0);
     await setVisibility(page, 'visible');
     await page.clock.runFor(100);
     await expect(live).toBeVisible();
