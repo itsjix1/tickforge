@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { expect, it, onTestFinished } from 'vitest';
@@ -14,6 +14,7 @@ function webRoot(files: Readonly<Record<string, string>>): string {
   });
   mkdirSync(join(root, 'assets'));
   for (const [name, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), content);
   }
   return root;
@@ -70,6 +71,37 @@ it('serves exactly the built files with a strict policy', async () => {
     expect(await statusOf(url, path), path).toBe(404);
   }
   expect((await fetch(`${url}/health`)).headers.get('content-security-policy')).toBeNull();
+});
+
+it('serves what an installed app needs, and lets nobody keep an answer of the API', async () => {
+  const root = webRoot({
+    'index.html': '<!doctype html><title>Test</title>',
+    'manifest.webmanifest': '{"name":"Test"}',
+    'sw.js': 'self.skipWaiting();',
+    '.well-known/assetlinks.json': '[]',
+  });
+  const { url } = await startTestServer(await createDatabase(), { WEB_ROOT: root });
+  const policy = (await fetch(url)).headers.get('content-security-policy');
+  expect(policy).toContain("manifest-src 'self'");
+  expect(policy).toContain("worker-src 'self'");
+
+  for (const [path, type] of [
+    ['/manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
+    ['/sw.js', 'text/javascript; charset=utf-8'],
+    ['/.well-known/assetlinks.json', 'application/json; charset=utf-8'],
+  ] as const) {
+    // Android accepts no redirect for the last one.
+    const response = await fetch(url + path, { redirect: 'error' });
+    expect(response.status, path).toBe(200);
+    expect(response.headers.get('content-type'), path).toBe(type);
+    expect(response.headers.get('cache-control'), path).toBe('no-cache');
+  }
+
+  for (const path of ['/health', '/v1/book', '/v1/trades', '/v1/leaderboard', '/v1/account']) {
+    expect((await fetch(url + path)).headers.get('cache-control'), path).toBe('no-store');
+  }
+  const account = await fetch(`${url}/v1/accounts`, { method: 'POST' });
+  expect(account.headers.get('cache-control')).toBe('no-store');
 });
 
 it('gives links for previews the public address, and nothing else', async () => {

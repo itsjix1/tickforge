@@ -123,7 +123,9 @@ export function registerRoutes(
 ): void {
   let hasWarned = false;
   // Health checks must not fail because somebody else uses the same address.
-  app.addHook('onRequest', (request, _reply, done) => {
+  app.addHook('onRequest', (request, reply, done) => {
+    // Prices and balances are out of date at once. Files of the page set their own rule.
+    void reply.header('cache-control', 'no-store');
     if (request.routeOptions.url !== HEALTH_PATH) {
       const problem = hasWarned ? null : limits.findProxyProblem(request.raw);
       if (problem !== null) {
@@ -137,10 +139,11 @@ export function registerRoutes(
 
   // Tells callers only their own address. With it, anyone who runs this server can
   // check that a proxy does not let clients choose one.
-  app.get('/v1/client', { schema: noQuerySchema }, (request, reply): ClientInfo => {
-    void reply.header('cache-control', 'no-store');
-    return limits.addressOf(request.raw);
-  });
+  app.get(
+    '/v1/client',
+    { schema: noQuerySchema },
+    (request): ClientInfo => limits.addressOf(request.raw),
+  );
 
   app.get(HEALTH_PATH, (_request, reply) => {
     const { status } = sequencer;
