@@ -62,6 +62,8 @@ export class MarketSession {
   readonly isWaking = new Slice(false);
   /** Disconnected on purpose, because nobody uses this page. */
   readonly isPaused = new Slice(false);
+  /** When the server was last heard before the connection was lost. */
+  readonly lastLiveAt = new Slice<number | null>(null);
   readonly book = new Slice<Book | null>(null);
   /** Newest first. */
   readonly trades = new Slice<readonly Trade[] | null>(null);
@@ -116,6 +118,9 @@ export class MarketSession {
       ],
       handlers: {
         onStatus: (status) => {
+          if (this.status.latest === 'connected' && status !== 'connected') {
+            this.lastLiveAt.set(this.#stream.lastMessageAt);
+          }
           this.status.set(status);
           this.isWaking.set(false);
           if (status === 'unauthorized') {
@@ -180,7 +185,8 @@ export class MarketSession {
     this.isPaused.set(false);
     this.#stream.setViewer(this.#presence.start() === 'here');
     this.#stream.start();
-    window.addEventListener('online', this.retryNow);
+    window.addEventListener('online', this.#changeNetwork);
+    window.addEventListener('offline', this.#changeNetwork);
     if (this.#hasAccount) {
       void this.#loadProfile();
       this.desk.resume();
@@ -192,12 +198,21 @@ export class MarketSession {
     clearTimeout(this.#profileTimer);
     this.desk.close();
     this.#presence.stop();
-    window.removeEventListener('online', this.retryNow);
+    window.removeEventListener('online', this.#changeNetwork);
+    window.removeEventListener('offline', this.#changeNetwork);
     this.#stream.close();
   }
 
   readonly retryNow = (): void => {
     this.#stream.retryNow();
+  };
+
+  /**
+   * A connection often survives a change of the network only in appearance. A new attempt
+   * tells at once how things are.
+   */
+  readonly #changeNetwork = (): void => {
+    this.#stream.reconnect();
   };
 
   /** Reports a 401 of any command. Returns true if it was one. */
@@ -216,13 +231,13 @@ export class MarketSession {
       this.#stream.close();
       return;
     }
-    this.#stream.setViewer(state === 'here');
     if (this.isPaused.latest) {
       this.isPaused.set(false);
       this.#stream.start();
     } else if (state === 'here') {
-      this.#stream.retryNow();
+      this.#stream.resume();
     }
+    this.#stream.setViewer(state === 'here');
   }
 
   /** Trades, orders and balances arrive again by themselves. */

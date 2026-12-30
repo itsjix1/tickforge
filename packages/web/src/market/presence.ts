@@ -1,5 +1,7 @@
 /** Without any input for this long, nobody is assumed to be there. */
 const AWAY_AFTER_MS = 10 * 60_000;
+/** Phones stop pages in the background, so there is no use in staying connected for long. */
+const HIDDEN_AFTER_MS = 60_000;
 const CHECK_MS = 15_000;
 /** Hosts can put a server to sleep that receives nothing for some minutes. */
 const KEEP_AWAKE_MS = 5 * 60_000;
@@ -7,8 +9,8 @@ const KEEP_AWAKE_MS = 5 * 60_000;
 const INPUTS = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll'] as const;
 
 /**
- * `hidden` is a page in the background, such as another tab. After a while it becomes
- * `away`, like a visible page that nobody uses.
+ * `hidden` is a page in the background, such as another tab or app. After a minute it
+ * becomes `away`, like a visible page that nobody uses for a longer time.
  */
 export type PresenceState = 'here' | 'hidden' | 'away';
 
@@ -61,7 +63,8 @@ export class Presence {
 
   readonly #check = (): void => {
     const now = Date.now();
-    if (now - this.#lastInputAt >= AWAY_AFTER_MS) {
+    const limit = this.#state === 'hidden' ? HIDDEN_AFTER_MS : AWAY_AFTER_MS;
+    if (now - this.#lastInputAt >= limit) {
       this.#update('away');
     } else if (this.#state === 'here' && now - this.#lastSignalAt >= KEEP_AWAKE_MS) {
       this.#lastSignalAt = now;
