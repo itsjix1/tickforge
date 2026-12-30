@@ -8,3 +8,16 @@ coverage/
 !.env.example
 *.tsbuildinfo
 *.log
+
+# Android: builds, local settings, and anything that belongs to signing
+android/.gradle/
+android/.kotlin/
+android/**/build/
+local.properties
+*.apk
+*.aab
+*.idsig
+*.jks
+*.keystore
+*.p12
+*.pem

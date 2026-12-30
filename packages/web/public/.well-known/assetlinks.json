@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.itsjix1.tickforge",
+      "sha256_cert_fingerprints": [
+        "CC:40:4A:C5:EC:A4:FC:B1:47:38:0B:48:83:96:D7:1D:3C:CD:1D:23:5C:A4:21:A4:38:03:75:6E:1A:C6:44:ED"
+      ]
+    }
+  }
+]
