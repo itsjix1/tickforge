@@ -32,6 +32,10 @@ import { OrderBook } from './order-book.ts';
 const CONNECT_TIMEOUT_MS = 10_000;
 /** Heartbeat intervals without any message after which a connection is dead. */
 const MISSED_HEARTBEATS = 2.5;
+/** Without a message for this many heartbeat intervals, the device has probably slept. */
+const QUIET_HEARTBEATS = 1.5;
+/** An attempt to connect that is older than this was probably interrupted. */
+const QUIET_CONNECTING_MS = 3_000;
 /** A connection that lasted this long resets the backoff. */
 const STABLE_AFTER_MS = 5_000;
 
@@ -157,6 +161,9 @@ export class StreamClient {
   #attempt = 0;
   #connectedAt: number | null = null;
   #silenceLimitMs = CONNECT_TIMEOUT_MS;
+  #quietLimitMs = QUIET_CONNECTING_MS;
+  #attemptedAt = 0;
+  #lastMessageAt: number | null = null;
   #watchdog: ReturnType<typeof setTimeout> | undefined;
   #reconnect: ReturnType<typeof setTimeout> | undefined;
   #seasonNumber: number | null = null;
@@ -184,6 +191,11 @@ export class StreamClient {
 
   get status(): StreamStatus {
     return this.#status;
+  }
+
+  /** Time of this device when the server was last heard, or `null` if it never was. */
+  get lastMessageAt(): number | null {
+    return this.#lastMessageAt;
   }
 
   /** Number of the season, or `null` before the first connection. */
@@ -238,9 +250,38 @@ export class StreamClient {
     }
   }
 
+  /** Replaces the connection at once, for example after a change of the network. */
+  reconnect(): void {
+    if (this.#socket === null && this.#reconnect === undefined) {
+      return; // Closed.
+    }
+    clearTimeout(this.#reconnect);
+    this.#dropSocket();
+    this.#connectedAt = null;
+    this.#attempt = 0;
+    this.#connect();
+  }
+
+  /**
+   * For the moment in which a page or device wakes up. A connection that was silent for
+   * too long is replaced without waiting for the timeout, whose timer has slept as well.
+   */
+  resume(): void {
+    if (this.#socket === null) {
+      this.retryNow();
+    } else if (
+      Date.now() - Math.max(this.#attemptedAt, this.#lastMessageAt ?? 0) >
+      this.#quietLimitMs
+    ) {
+      this.reconnect();
+    }
+  }
+
   #connect(): void {
     this.#reconnect = undefined;
     this.#attempt += 1;
+    this.#attemptedAt = Date.now();
+    this.#quietLimitMs = QUIET_CONNECTING_MS;
     this.#setStatus('connecting');
     if (this.#status !== 'connecting') {
       return; // The status handler closed the client.
@@ -255,6 +296,7 @@ export class StreamClient {
     socket.addEventListener('message', (event: { readonly data: unknown }) => {
       if (this.#socket === socket && typeof event.data === 'string') {
         this.#resetWatchdog();
+        this.#lastMessageAt = Date.now();
         this.#receive(JSON.parse(event.data) as ServerMessage);
       }
     });
@@ -375,6 +417,7 @@ export class StreamClient {
         }
         this.#connectedAt = performance.now();
         this.#silenceLimitMs = message.heartbeatMs * MISSED_HEARTBEATS;
+        this.#quietLimitMs = message.heartbeatMs * QUIET_HEARTBEATS;
         this.#resetWatchdog();
         this.#enterSeason(message);
         if (this.#options.token !== undefined) {

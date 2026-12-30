@@ -291,6 +291,49 @@ describe('connection', () => {
     expect(FakeSocket.all).toHaveLength(2);
   });
 
+  it('is replaced at once after the device slept, and kept after a short pause', () => {
+    const onStatus = vi.fn<(status: StreamStatus) => void>();
+    const client = start({ handlers: { onStatus } });
+    const slept = FakeSocket.last;
+    slept.receive(HELLO);
+    vi.setSystemTime(Date.now() + 1_400);
+    client.resume();
+    expect(FakeSocket.all).toHaveLength(1);
+    expect(client.lastMessageAt).toBe(Date.now() - 1_400);
+
+    // The clock goes on while timers stand still.
+    vi.setSystemTime(Date.now() + 60_000);
+    client.resume();
+    expect(FakeSocket.all).toHaveLength(2);
+    expect(slept.readyState).toBe(3);
+    expect(onStatus.mock.calls.flat()).toEqual(['connecting', 'connected', 'connecting']);
+
+    // An attempt that was interrupted counts as well, but not one that has just begun.
+    client.resume();
+    expect(FakeSocket.all).toHaveLength(2);
+    vi.setSystemTime(Date.now() + 5_000);
+    client.resume();
+    expect(FakeSocket.all).toHaveLength(3);
+    FakeSocket.last.receive(HELLO);
+    expect(client.status).toBe('connected');
+  });
+
+  it('is replaced on request, but not opened again after close', () => {
+    const client = start({});
+    FakeSocket.last.receive(HELLO);
+    client.reconnect();
+    expect(FakeSocket.all).toHaveLength(2);
+    FakeSocket.last.drop();
+    client.reconnect();
+    client.resume();
+    expect(FakeSocket.all).toHaveLength(3);
+    client.close();
+    client.reconnect();
+    client.resume();
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSocket.all).toHaveLength(3);
+  });
+
   it('is not repeated with a bad token, another version or after close', () => {
     const rejected = start({});
     FakeSocket.last.receive(HELLO);
