@@ -112,7 +112,8 @@ Railway's proxy, which is strict but cannot be tricked.
 ## Updates
 
 Railway deploys a push to `main` after all GitHub Actions workflows have passed, and skips
-it if one fails. The new version has to answer `/health` within five minutes. Then Railway
+it if one fails. Running the failed job again does not bring the skipped deployment back:
+push another commit, or deploy the latest one from the dashboard. The new version has to answer `/health` within five minutes. Then Railway
 sends `SIGTERM` to the old one, which cancels the orders of the bots, completes what it has
 accepted and releases the lock. Until then, visitors of the new version see that the market
 is waking up.
