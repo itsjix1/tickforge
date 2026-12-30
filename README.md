@@ -8,6 +8,8 @@ place orders and watch how prices form, while trading bots keep the market movin
 (the first visit after a quiet period takes a few seconds, because the server sleeps when
 nobody is there)
 
+**[Download for Android: the latest release](https://github.com/itsjix1/tickforge/releases/latest)**
+
 Behind the page are a deterministic matching engine, an exchange core with exact
 settlement, a server that loses no confirmed order, and a live WebSocket stream. All of
 it is TypeScript, and the only infrastructure is one PostgreSQL database.
@@ -25,9 +27,11 @@ can be installed from there: with **Install app** on Android and on computers, a
 **Share → Add to Home Screen** in Safari on an iPhone. The app opens at once, also while the
 server wakes up, and says clearly when prices are not live.
 
-For Android there is also a small package in [`android/`](android), which shows the same site
-on the whole screen as a Trusted Web Activity. There is one code base and no separate mobile
-interface. [How installation, updates and signing work](docs/app.md)
+For Android there is also a small package, an APK in the
+[latest release](https://github.com/itsjix1/tickforge/releases/latest). It shows the same site
+on the whole screen as a Trusted Web Activity, and its source is in [`android/`](android).
+There is one code base and no separate mobile interface.
+[How installation, updates and signing work](docs/app.md)
 
 ## Run it on your computer
 

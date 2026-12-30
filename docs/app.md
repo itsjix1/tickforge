@@ -5,7 +5,7 @@ package and the browser tab all show the page that the server delivers.
 
 | Where | How to install it |
 | --- | --- |
-| Android, with the package | Open the signed APK and allow the installation |
+| Android, with the package | Open the APK from the [latest release](https://github.com/itsjix1/tickforge/releases/latest) and allow the installation |
 | Android, from the browser | Choose **Install app** on the page, or in the menu of Chrome |
 | iPhone and iPad | In Safari, **Share**, **Add to Home Screen**, keep **Open as Web App** on, **Add** |
 | Windows, macOS, Linux | Choose **Install app** on the page in Chrome or Edge |
