@@ -3,6 +3,7 @@ import type { AccountFill } from '@tickforge/client';
 import type { Notify } from './components/activity.tsx';
 import { Notices, type Notice } from './components/basics.tsx';
 import { Shell } from './components/shell.tsx';
+import { UpdatePrompt } from './components/update.tsx';
 import type { Messages } from './i18n/en.ts';
 import { useText } from './i18n/language.tsx';
 import { formatQuantity, formatTicks } from './lib/format.ts';
@@ -119,7 +120,7 @@ function Market({ token, onExpired }: { readonly token: string; readonly onExpir
 
   return (
     <SessionContext value={session}>
-      <Shell screen={screen}>
+      <Shell screen={screen} offersInstall={!showsTour}>
         {screen === 'trade' && (
           <TradeScreen
             ticket={ticket}
@@ -147,7 +148,9 @@ function Market({ token, onExpired }: { readonly token: string; readonly onExpir
           text: describe(content, text),
         }))}
         onDismiss={dismiss}
-      />
+      >
+        <UpdatePrompt />
+      </Notices>
     </SessionContext>
   );
 }

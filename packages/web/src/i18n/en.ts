@@ -55,10 +55,39 @@ export const en = {
     unauthorized: 'Signed out',
     unsupported: 'Update needed',
     closed: 'Offline',
+    offline: 'Offline',
+    offlineEmpty: 'You are offline. The market appears as soon as you are connected again.',
+    offlineSince: (time: string) =>
+      `You are offline. The prices below are from ${time} and not live. Orders are possible again once you are connected.`,
+    notLive: 'Not live',
+    unavailable: 'Not available offline',
     stale: 'Connection lost. The prices below may be out of date. We keep trying to reconnect.',
     retry: 'Try now',
     outdated: 'The market has been updated. Reload the page to continue.',
     reload: 'Reload',
+  },
+
+  update: {
+    available: 'Update available',
+    waiting: 'Updating as soon as the result of your order is known',
+    now: 'Update',
+    later: 'Later',
+  },
+
+  install: {
+    offer: 'Tickforge also works as an app.',
+    button: 'Install app',
+    dismiss: 'Do not offer the app again',
+    heading: 'Add Tickforge to your Home Screen',
+    steps: [
+      'In Safari, tap Share. If you do not see it, tap the menu button next to the address first.',
+      'Scroll down and tap Add to Home Screen.',
+      'Keep Open as Web App switched on and tap Add.',
+    ],
+    missing: 'Is Add to Home Screen missing? Tap Edit Actions at the end of the list and add it.',
+    ownAccount:
+      'The app keeps its data apart from Safari, so it starts with a new demo account.',
+    close: 'Close',
   },
 
   market: {
@@ -148,6 +177,7 @@ export const en = {
     submitBuy: 'Place buy order',
     submitSell: 'Place sell order',
     sending: 'Sending',
+    offline: 'You are offline, so no order can be placed.',
     unknown:
       'No answer yet. We are asking again with the same order ID, so your order cannot be placed twice.',
     placed: (quantity: string, price: string) => `Order placed: ${quantity} at ${price}`,

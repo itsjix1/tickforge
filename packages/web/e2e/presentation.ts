@@ -11,6 +11,10 @@ const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.u
 const dataUrl = (type: string, content: Buffer) =>
   `data:${type};base64,${content.toString('base64')}`;
 
+const LOGO_BACKGROUND = '#1b1b1f';
+const readLogo = async () =>
+  dataUrl('image/svg+xml', await readFile(path('../src/assets/icon.svg')));
+
 /** Much smaller than PNG, with no visible difference. */
 async function saveAsWebp(browser: Browser, png: Buffer, file: string): Promise<void> {
   // A page of the market does not allow images from elsewhere.
@@ -111,7 +115,7 @@ test('pictures', async ({ browser, market }) => {
     await stopBots();
   }
 
-  const logo = dataUrl('image/svg+xml', await readFile(path('../src/assets/icon.svg')));
+  const logo = await readLogo();
   const font = dataUrl(
     'font/woff2',
     await readFile(
@@ -142,18 +146,30 @@ test('pictures', async ({ browser, market }) => {
   await canvas.evaluate(() => document.fonts.ready);
   await canvas.screenshot({ path: path('../public/preview.png') });
 
-  for (const size of [32, 180]) {
-    await canvas.setViewportSize({ width: size, height: size });
-    // Phones round the corners by themselves, on a background without transparency.
-    const background = size === 180 ? '#1b1b1f' : 'transparent';
-    await canvas.setContent(
-      `<!doctype html><style>body { margin: 0; background: ${background}; }
-       img { display: block; width: 100vw; }</style><img src="${logo}" />`,
-    );
-    const png = await canvas.screenshot({ omitBackground: true });
-    await (size === 32
-      ? writeFile(path('../public/favicon.ico'), icon(png, size))
-      : writeFile(path('../public/apple-touch-icon.png'), png));
-  }
   await context.close();
+});
+
+test('icons', async ({ browser }) => {
+  const logo = await readLogo();
+  const canvas = await browser.newPage();
+  /** `share` is the width of the logo compared to the icon. */
+  const draw = async (size: number, share: number, background: string) => {
+    await canvas.setViewportSize({ width: size, height: size });
+    await canvas.setContent(
+      `<!doctype html><style>body { margin: 0; height: 100vh; display: grid; place-items: center;
+       background: ${background}; } img { display: block; width: ${share * 100}vw; }</style>
+       <img src="${logo}" />`,
+    );
+    return canvas.screenshot({ omitBackground: true });
+  };
+  const save = (name: string, png: Buffer) => writeFile(path(`../public/${name}`), png);
+  await save('favicon.ico', icon(await draw(32, 1, 'transparent'), 32));
+  // Phones round the corners by themselves, on a background without transparency.
+  await save('apple-touch-icon.png', await draw(180, 1, LOGO_BACKGROUND));
+  for (const size of [192, 512]) {
+    await save(`icon-${size}.png`, await draw(size, 1, 'transparent'));
+    // Android cuts out any shape, but never less than the circle over 80% of the width.
+    await save(`icon-maskable-${size}.png`, await draw(size, 0.8, LOGO_BACKGROUND));
+  }
+  await canvas.close();
 });

@@ -8,7 +8,7 @@ import {
 } from 'react';
 import type { Side } from '@tickforge/client';
 import { useText } from '../i18n/language.tsx';
-import { prefersReducedMotion } from '../lib/hooks.ts';
+import { prefersReducedMotion, useIsOnline } from '../lib/hooks.ts';
 import { DirectionIcon } from './icons.tsx';
 
 /** Numbers and prices read from left to right in every language. */
@@ -198,7 +198,12 @@ export const tabPanelProps = (prefix: string, selected: string) => ({
   'aria-labelledby': `${prefix}-tab-${selected}`,
 });
 
+/** Without a network nothing is on its way, so that nothing may look like it. */
 export function Loading({ children }: { readonly children: ReactNode }) {
+  const { unavailable } = useText().status;
+  if (!useIsOnline()) {
+    return <Empty>{unavailable}</Empty>;
+  }
   return (
     <p className="state" role="status">
       <span className="spinner" aria-hidden="true" />
@@ -223,8 +228,11 @@ const NOTICE_MS = 7_000;
 export function Notices({
   notices,
   onDismiss,
+  children,
 }: {
   readonly notices: readonly Notice[];
+  /** Shown before the messages, and stays until it goes away by itself. */
+  readonly children?: ReactNode;
   readonly onDismiss: (id: number) => void;
 }) {
   const text = useText();
@@ -242,6 +250,7 @@ export function Notices({
   }, [oldest, onDismiss]);
   return (
     <div className="notices" role="status" aria-live="polite">
+      {children}
       {notices.map((notice) => (
         <div key={notice.id} className={`notice notice-${notice.tone}`}>
           <span>{notice.text}</span>

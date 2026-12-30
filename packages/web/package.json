@@ -10,7 +10,7 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite",
-    "typecheck": "tsc -p src && tsc -p .",
+    "typecheck": "tsc -p src && tsc -p service-worker && tsc -p .",
     "test": "vitest run",
     "test:e2e": "vite build --logLevel warn && node --conditions=@tickforge/source ../../node_modules/@playwright/test/cli.js test --project=tests",
     "screenshots": "vite build --logLevel warn && node --conditions=@tickforge/source ../../node_modules/@playwright/test/cli.js test --project=screenshots",

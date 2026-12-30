@@ -1,3 +1,4 @@
+import { InstallButton } from '../components/install.tsx';
 import { BestPrices } from '../components/market-header.tsx';
 import { hasSeasons } from '../components/season.tsx';
 import { useText } from '../i18n/language.tsx';
@@ -36,6 +37,7 @@ export function HelpScreen({ onTour }: { readonly onTour: () => void }) {
           <button type="button" className="small-button" onClick={onTour}>
             {help.restartTour}
           </button>
+          <InstallButton />
           <a href="/licenses.txt" target="_blank" rel="noopener">
             {help.licenses}
           </a>

@@ -7,6 +7,7 @@ import { LanguageButton } from '../components/shell.tsx';
 import type { Messages } from '../i18n/en.ts';
 import { useText } from '../i18n/language.tsx';
 import { formatMinute } from '../lib/format.ts';
+import { useIsOnline } from '../lib/hooks.ts';
 import { useSlice } from '../lib/slice.ts';
 import { SessionContext } from '../market/context.ts';
 import { MarketSession } from '../market/session.ts';
@@ -43,7 +44,7 @@ async function openAccount(token: string, onWaking: () => void): Promise<void> {
 
 /** The real market, so that a visitor sees what it is about. Hidden if it is empty. */
 function Preview() {
-  const text = useText().welcome;
+  const { welcome: text, status } = useText();
   const [session] = useState(
     () =>
       new MarketSession(location.origin, null, {
@@ -54,6 +55,7 @@ function Preview() {
   );
   const book = useSlice(session.book);
   const price = useSlice(session.lastPrice);
+  const isLive = useSlice(session.status) === 'connected';
   useEffect(() => {
     session.open();
     return () => {
@@ -65,8 +67,12 @@ function Preview() {
   }
   return (
     <SessionContext value={session}>
-      <aside className="preview" aria-label={text.preview}>
-        <p className="muted">{text.preview}</p>
+      <aside
+        className="preview"
+        aria-label={isLive ? text.preview : status.notLive}
+        data-stale={isLive ? undefined : ''}
+      >
+        <p className="muted">{isLive ? text.preview : status.stale}</p>
         <LastPrice />
         <BestPrices />
         <OrderBookCard rows={5} />
@@ -93,7 +99,8 @@ export function WelcomeScreen({
   readonly isExpired: boolean;
   readonly onStart: (token: string) => void;
 }) {
-  const { welcome: text, practiceLong } = useText();
+  const { welcome: text, status, practiceLong } = useText();
+  const isOnline = useIsOnline();
   const [isOpening, setIsOpening] = useState(false);
   const [isMarketWaking, setIsMarketWaking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -136,6 +143,11 @@ export function WelcomeScreen({
           {isExpired && error === null && (
             <p className="banner" role="status">
               {text.expired}
+            </p>
+          )}
+          {!isOnline && error === null && (
+            <p className="banner" role="status">
+              {status.offlineEmpty}
             </p>
           )}
           {isMarketWaking && (

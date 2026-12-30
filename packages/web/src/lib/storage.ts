@@ -3,6 +3,7 @@ import type { OrderRequest } from '@tickforge/client';
 const TOKEN = 'tickforge.token';
 const LANGUAGE = 'tickforge.language';
 const TOUR = 'tickforge.tour';
+const INSTALL = 'tickforge.install';
 const SEASON = 'tickforge.season';
 const PENDING_ORDER = 'tickforge.pending-order';
 
@@ -46,6 +47,11 @@ export const saveLanguage = (language: string) => {
 export const isTourDone = () => load(local, TOUR) === 'done';
 export const saveTourDone = () => {
   save(local, TOUR, 'done');
+};
+
+export const isInstallDismissed = () => load(local, INSTALL) === 'dismissed';
+export const saveInstallDismissed = () => {
+  save(local, INSTALL, 'dismissed');
 };
 
 /** The last season in which this account was used. */

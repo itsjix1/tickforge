@@ -12,6 +12,7 @@ import {
 } from '../lib/order-ticket.ts';
 import { useSlice } from '../lib/slice.ts';
 import type { Submission } from '../lib/submit-order.ts';
+import { useConnection } from '../market/connection.ts';
 import { useSession } from '../market/context.ts';
 import { Num, Segmented } from './basics.tsx';
 
@@ -65,6 +66,7 @@ function Field({
   value,
   error,
   inputMode,
+  enterKeyHint,
   inputRef,
   onChange,
 }: {
@@ -73,6 +75,7 @@ function Field({
   readonly value: string;
   readonly error: string | null;
   readonly inputMode: 'decimal' | 'numeric';
+  readonly enterKeyHint: 'next' | 'send';
   readonly inputRef: RefObject<HTMLInputElement | null>;
   readonly onChange: (value: string) => void;
 }) {
@@ -87,6 +90,7 @@ function Field({
           dir="ltr"
           type="text"
           inputMode={inputMode}
+          enterKeyHint={enterKeyHint}
           autoComplete="off"
           maxLength={20}
           value={value}
@@ -162,6 +166,8 @@ export function OrderFormCard({
   const quantityRef = useRef<HTMLInputElement>(null);
   const { side, type } = ticket;
   const isBusy = phase !== 'idle';
+  // Otherwise it would be sent much later, at prices that nobody can see now.
+  const isOffline = useConnection() === 'offline';
 
   const check = checkTicket(ticket, account, book);
   const largest = account === null ? null : largestQuantity(ticket, account, book);
@@ -176,7 +182,7 @@ export function OrderFormCard({
 
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
-    if (account === null || isBusy) {
+    if (account === null || isBusy || isOffline) {
       return;
     }
     // Based on the newest book, which may be ahead of the last frame.
@@ -229,6 +235,7 @@ export function OrderFormCard({
             label={text.price}
             value={ticket.price}
             inputMode="decimal"
+            enterKeyHint="next"
             inputRef={priceRef}
             error={visible(check.priceError)}
             onChange={(price) => {
@@ -241,6 +248,7 @@ export function OrderFormCard({
           suffix={text.units}
           value={ticket.quantity}
           inputMode="numeric"
+          enterKeyHint="send"
           inputRef={quantityRef}
           error={visible(check.quantityError)}
           onChange={(quantity) => {
@@ -284,11 +292,12 @@ export function OrderFormCard({
           type="submit"
           className={`button button-${side}`}
           disabled={account === null}
-          aria-disabled={isBusy}
+          aria-disabled={isBusy || isOffline}
         >
           {isBusy ? text.sending : side === 'buy' ? text.submitBuy : text.submitSell}
         </button>
         <div role="status" className="form-status">
+          {isOffline && !isBusy && <p className="form-result">{text.offline}</p>}
           {phase === 'unknown' && (
             <p className="form-result form-waiting">
               <span className="spinner" aria-hidden="true" />

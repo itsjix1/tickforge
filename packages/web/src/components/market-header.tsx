@@ -1,13 +1,15 @@
 import { useText } from '../i18n/language.tsx';
 import { formatTicks } from '../lib/format.ts';
 import { useSlice } from '../lib/slice.ts';
+import { useIsLive } from '../market/connection.ts';
 import { useSession } from '../market/context.ts';
 import { Num } from './basics.tsx';
 import { DirectionIcon } from './icons.tsx';
 
 /** The last price, with its direction compared to the last different price. */
 export function LastPrice() {
-  const text = useText().market;
+  const { market: text, status } = useText();
+  const isLive = useIsLive();
   const trades = useSlice(useSession().trades);
   const price = trades?.[0]?.price;
   const previous = trades?.find((trade) => trade.price !== price)?.price;
@@ -25,6 +27,7 @@ export function LastPrice() {
           <span className="visually-hidden">{isUp ? text.up : text.down}</span>
         </span>
       )}
+      {!isLive && <span className="tag">{status.notLive}</span>}
     </p>
   );
 }
